@@ -100,6 +100,21 @@ const badgeList = computed(() => {
 
 const isVerified = computed(() => props.shop.verified !== false)
 
+const nameParts = computed(() => {
+  const full = String(props.shop?.shopName || '').trim()
+  if (!full) return { lead: '', tail: '', keepTailTogether: false }
+  const idx = full.lastIndexOf(' ')
+  if (idx === -1) {
+    return { lead: '', tail: full, keepTailTogether: full.length <= 20 }
+  }
+  const tail = full.slice(idx + 1)
+  return {
+    lead: full.slice(0, idx + 1),
+    tail,
+    keepTailTogether: tail.length <= 20
+  }
+})
+
 const shareUrl = computed(() => {
   const segment = getShopPublicSegment(props.shop)
   if (!segment || typeof window === 'undefined') return ''
@@ -203,27 +218,30 @@ function resolveBadgeStyle(label = '') {
         </div>
         <div class="shop-card__title-wrap">
           <div class="shop-card__name-row">
-            <h3 class="shop-card__name">{{ shop.shopName }}</h3>
-            <span
-              v-if="isVerified"
-              class="shop-card__fb-tick"
-              title="Shop đã xác minh"
-              aria-label="Shop đã xác minh"
-            >
-              <svg viewBox="0 0 20 20" width="19" height="19" fill="none" aria-hidden="true">
-                <path
-                  d="M10 1.4L12.3 2.8L14.9 2.6L16.1 5L18.4 6.3L18.1 8.9L19.4 11.2L17.6 13.1L17.4 15.7L14.9 16.5L13.3 18.6L10.7 17.9L8.3 19.1L6.3 17.3L3.7 17.2L3 14.7L1 13L1.8 10.5L0.9 8L2.9 6.3L3.4 3.7L6 3.3L7.8 1.5L10 1.4Z"
-                  fill="#1877F2"
-                />
-                <path
-                  d="M6.7 10.3L8.9 12.5L13.6 7.7"
-                  stroke="#ffffff"
-                  stroke-width="2.1"
-                  stroke-linecap="round"
-                  stroke-linejoin="round"
-                />
-              </svg>
-            </span>
+            <h3 class="shop-card__name">
+              <template v-if="nameParts.lead">{{ nameParts.lead }}</template><span
+                :class="{ 'shop-card__name-tail': nameParts.keepTailTogether }"
+              >{{ nameParts.tail }}&#8288;<span
+                v-if="isVerified"
+                class="shop-card__fb-tick"
+                title="Shop đã xác minh"
+                aria-label="Shop đã xác minh"
+              >
+                <svg viewBox="0 0 20 20" width="19" height="19" fill="none" aria-hidden="true">
+                  <path
+                    d="M10 1.4L12.3 2.8L14.9 2.6L16.1 5L18.4 6.3L18.1 8.9L19.4 11.2L17.6 13.1L17.4 15.7L14.9 16.5L13.3 18.6L10.7 17.9L8.3 19.1L6.3 17.3L3.7 17.2L3 14.7L1 13L1.8 10.5L0.9 8L2.9 6.3L3.4 3.7L6 3.3L7.8 1.5L10 1.4Z"
+                    fill="#1877F2"
+                  />
+                  <path
+                    d="M6.7 10.3L8.9 12.5L13.6 7.7"
+                    stroke="#ffffff"
+                    stroke-width="2.1"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  />
+                </svg>
+              </span></span>
+            </h3>
           </div>
 
           <div v-if="shop.category || shareUrl" class="shop-card__sub-row">
@@ -992,26 +1010,29 @@ function resolveBadgeStyle(label = '') {
 }
 
 .shop-card__name-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: flex-start;
-  gap: 7px;
+  width: 100%;
+  min-width: 0;
 }
 
 .shop-card__name {
   font-size: var(--t-h3);
   font-weight: 600;
   color: var(--p-ink);
-  line-height: 1.25;
+  line-height: 1.3;
+  overflow-wrap: break-word;
+  word-break: break-word;
+}
+
+.shop-card__name-tail {
+  white-space: nowrap;
 }
 
 .shop-card__fb-tick {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  flex-shrink: 0;
-  transform: translateY(1px);
+  margin-left: 6px;
+  vertical-align: -3px;
 }
 
 .shop-card__sub-row {
