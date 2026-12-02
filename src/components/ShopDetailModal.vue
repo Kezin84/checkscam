@@ -80,7 +80,7 @@ onBeforeUnmount(() => {
               title="Shop đã xác minh"
               aria-label="Shop đã xác minh"
             >
-              <svg viewBox="0 0 20 20" width="18" height="18" fill="none" aria-hidden="true">
+              <svg viewBox="0 0 20 20" width="21" height="21" fill="none" aria-hidden="true">
                 <path
                   d="M10 1.4L12.3 2.8L14.9 2.6L16.1 5L18.4 6.3L18.1 8.9L19.4 11.2L17.6 13.1L17.4 15.7L14.9 16.5L13.3 18.6L10.7 17.9L8.3 19.1L6.3 17.3L3.7 17.2L3 14.7L1 13L1.8 10.5L0.9 8L2.9 6.3L3.4 3.7L6 3.3L7.8 1.5L10 1.4Z"
                   fill="#1877F2"
@@ -94,7 +94,6 @@ onBeforeUnmount(() => {
                 />
               </svg>
             </span>
-            <span v-if="shop.category" class="shop-modal__cat">{{ shop.category }}</span>
           </div>
           <div class="shop-modal__bar-actions">
             <CopyButton
@@ -103,10 +102,11 @@ onBeforeUnmount(() => {
               label="Copy link"
               copied-label="Đã chép link"
               icon="link"
+              class="shop-modal__copy"
             />
             <button
               type="button"
-              class="modal-close-x"
+              class="modal-close-x shop-modal__close"
               aria-label="Đóng chi tiết shop"
               title="Đóng (Esc)"
               @click="closeModal"
@@ -165,25 +165,31 @@ onBeforeUnmount(() => {
   position: sticky;
   top: 0;
   z-index: 15;
-  display: flex;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
   align-items: center;
-  justify-content: space-between;
   gap: 12px;
   padding: 14px 20px;
-  background: rgba(255, 255, 255, 0.96);
-  backdrop-filter: blur(8px);
-  border-bottom: 1px solid var(--p-line);
+  background: linear-gradient(135deg, #0b4f5c 0%, #0d7480 58%, #0a5e68 100%);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.16);
+  box-shadow: 0 2px 12px rgba(11, 79, 92, 0.18);
 }
 
 .shop-modal__head-info {
-  display: flex;
-  flex-wrap: wrap;
+  grid-column: 2;
+  justify-self: center;
+  display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 8px;
   min-width: 0;
+  max-width: 100%;
+  text-align: center;
 }
 
 .shop-modal__bar-actions {
+  grid-column: 3;
+  justify-self: end;
   display: inline-flex;
   align-items: center;
   gap: 10px;
@@ -191,28 +197,44 @@ onBeforeUnmount(() => {
 }
 
 .shop-modal__title {
-  font-size: 16px;
+  font-size: clamp(22px, 1.9vw, 26px);
   font-weight: 700;
-  color: var(--p-ink);
+  letter-spacing: -0.02em;
+  color: #ffffff;
+  line-height: 1.2;
 }
 
 .shop-modal__tick {
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 999px;
+  background: #ffffff;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.18);
   flex-shrink: 0;
-  transform: translateY(1px);
 }
 
-.shop-modal__cat {
-  display: inline-flex;
-  align-items: center;
-  padding: 2px 9px;
-  border-radius: 999px;
-  background: var(--p-accent-soft);
-  border: 1px solid rgba(13, 116, 128, 0.2);
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--p-accent);
+.shop-modal__bar :deep(.shop-modal__copy) {
+  background: rgba(255, 255, 255, 0.16);
+  border-color: rgba(255, 255, 255, 0.34);
+  color: #ffffff;
+}
+
+.shop-modal__bar :deep(.shop-modal__copy:hover) {
+  background: rgba(255, 255, 255, 0.26);
+  border-color: rgba(255, 255, 255, 0.6);
+}
+
+.shop-modal__bar :deep(.shop-modal__copy.is-copied) {
+  background: #dcfce7;
+  border-color: #86efac;
+  color: #065f46;
+}
+
+.shop-modal__close {
+  background: rgba(255, 255, 255, 0.94);
+  border-color: rgba(255, 255, 255, 0.94);
 }
 </style>
