@@ -21,6 +21,7 @@ import {
   escapeHtml,
   escapeAttr
 } from './src/utils/seoConfig.js'
+import { normalizeShopSlug } from './src/utils/normalize.js'
 
 const DEFAULT_FIREBASE_DB_URL =
   'https://checkscam-24adf-default-rtdb.asia-southeast1.firebasedatabase.app'
@@ -91,9 +92,43 @@ async function getCachedSeoSettings(env, forceRefresh = false) {
   return normalized
 }
 
+function isSafeRtdbKey(key) {
+  const clean = String(key || '').trim()
+  return Boolean(clean) && !/[.#$\[\]\/]/.test(clean)
+}
+
+async function getCachedRtdbValue(env, pathKey) {
+  const cleanPath = String(pathKey || '').replace(/^\/+|\/+$/g, '')
+  if (!cleanPath) return null
+
+  const cacheKey = `val:${cleanPath}`
+  const now = Date.now()
+  const hit = memoryCache.records.get(cacheKey)
+  if (hit && hit.expiresAt > now) {
+    return hit.data
+  }
+
+  const dbUrl = getFirebaseDbUrl(env)
+  const encodedPath = cleanPath
+    .split('/')
+    .map((seg) => encodeURIComponent(seg))
+    .join('/')
+  const data = await fetchJsonWithTimeout(`${dbUrl}/${encodedPath}.json`, 2000)
+
+  if (memoryCache.records.size > 200) {
+    memoryCache.records.clear()
+  }
+  memoryCache.records.set(cacheKey, {
+    data: data ?? null,
+    expiresAt: now + RECORD_CACHE_TTL_MS
+  })
+
+  return data ?? null
+}
+
 async function getCachedRecord(env, collection, id) {
   const cleanId = String(id || '').trim()
-  if (!cleanId) return null
+  if (!isSafeRtdbKey(cleanId)) return null
 
   const cacheKey = `${collection}/${cleanId}`
   const now = Date.now()
@@ -108,15 +143,62 @@ async function getCachedRecord(env, collection, id) {
     2000
   )
 
-  if (memoryCache.records.size > 150) {
+  if (memoryCache.records.size > 200) {
     memoryCache.records.clear()
   }
+  const normalized = data && typeof data === 'object' ? { id: cleanId, ...data } : null
   memoryCache.records.set(cacheKey, {
-    data: data && typeof data === 'object' ? { id: cleanId, ...data } : null,
+    data: normalized,
     expiresAt: now + RECORD_CACHE_TTL_MS
   })
 
-  return data && typeof data === 'object' ? { id: cleanId, ...data } : null
+  return normalized
+}
+
+async function resolveShopForEdge(env, rawParam) {
+  const param = String(rawParam || '').trim()
+  if (!param) return { shop: null, redirectSlug: '' }
+
+  const normalized = normalizeShopSlug(param)
+
+  if (normalized && isSafeRtdbKey(normalized)) {
+    const activeShopId = await getCachedRtdbValue(env, `shop_slugs/${normalized}`)
+    if (typeof activeShopId === 'string' && activeShopId.trim()) {
+      const shop = await getCachedRecord(env, 'trusted_shops', activeShopId.trim())
+      if (shop) {
+        const canonicalSlug = normalizeShopSlug(shop.slug || '') || normalized
+        return {
+          shop,
+          redirectSlug: canonicalSlug && canonicalSlug !== param ? canonicalSlug : ''
+        }
+      }
+    }
+
+    const redirShopId = await getCachedRtdbValue(env, `shop_slug_redirects/${normalized}`)
+    if (typeof redirShopId === 'string' && redirShopId.trim()) {
+      const shop = await getCachedRecord(env, 'trusted_shops', redirShopId.trim())
+      if (shop) {
+        const canonicalSlug = normalizeShopSlug(shop.slug || '') || shop.id
+        return {
+          shop,
+          redirectSlug: canonicalSlug && canonicalSlug !== param ? canonicalSlug : ''
+        }
+      }
+    }
+  }
+
+  if (isSafeRtdbKey(param)) {
+    const shop = await getCachedRecord(env, 'trusted_shops', param)
+    if (shop) {
+      const canonicalSlug = normalizeShopSlug(shop.slug || '')
+      return {
+        shop,
+        redirectSlug: canonicalSlug && canonicalSlug !== param ? canonicalSlug : ''
+      }
+    }
+  }
+
+  return { shop: null, redirectSlug: '' }
 }
 
 async function getCachedSitemapEntries(env) {
@@ -145,7 +227,10 @@ async function getCachedSitemapEntries(env) {
     if (recentShops && typeof recentShops === 'object') {
       for (const [id, item] of Object.entries(recentShops)) {
         if (item && typeof item === 'object') {
-          shops[id] = Number(item.updatedAt || item.createdAt || Date.now())
+          shops[id] = {
+            slug: normalizeShopSlug(item.slug || '') || id,
+            updatedAt: Number(item.updatedAt || item.createdAt || Date.now())
+          }
         }
       }
     }
@@ -381,9 +466,26 @@ async function handleHtmlPage(request, env, url) {
   const matched = matchPathnameToRouteKey(url.pathname)
 
   let dynamicItem = null
-  if (seoSettings.dynamicTemplates.enabled && matched.dynamicType && matched.dynamicId) {
-    const collection = matched.dynamicType === 'shop' ? 'trusted_shops' : 'scam_reports'
-    dynamicItem = await getCachedRecord(env, collection, matched.dynamicId)
+  if (matched.dynamicType === 'shop' && matched.dynamicId) {
+    const resolvedShop = await resolveShopForEdge(env, matched.dynamicId)
+    if (resolvedShop.redirectSlug) {
+      const targetUrl = new URL(
+        `/shops/${encodeURIComponent(resolvedShop.redirectSlug)}${url.search}`,
+        url.origin
+      )
+      return new Response(null, {
+        status: 301,
+        headers: {
+          Location: targetUrl.toString(),
+          'Cache-Control': 'public, max-age=60'
+        }
+      })
+    }
+    if (seoSettings.dynamicTemplates.enabled) {
+      dynamicItem = resolvedShop.shop
+    }
+  } else if (seoSettings.dynamicTemplates.enabled && matched.dynamicType === 'alert' && matched.dynamicId) {
+    dynamicItem = await getCachedRecord(env, 'scam_reports', matched.dynamicId)
   }
 
   const resolvedSeo = resolveRouteSeo(seoSettings, {

@@ -7,6 +7,20 @@
         ".read": true
       }
     },
+    "shop_slugs": {
+      ".read": "auth != null && auth.token.email_verified === true && auth.token.email === 'quangdang080420022@gmail.com'",
+      ".write": "auth != null && auth.token.email_verified === true && auth.token.email === 'quangdang080420022@gmail.com'",
+      "$slug": {
+        ".read": true
+      }
+    },
+    "shop_slug_redirects": {
+      ".read": "auth != null && auth.token.email_verified === true && auth.token.email === 'quangdang080420022@gmail.com'",
+      ".write": "auth != null && auth.token.email_verified === true && auth.token.email === 'quangdang080420022@gmail.com'",
+      "$oldSlug": {
+        ".read": true
+      }
+    },
     "scam_reports": {
       ".read": "(auth != null && auth.token.email_verified === true && auth.token.email === 'quangdang080420022@gmail.com') || (query.orderByKey && query.limitToLast <= 12 && query.startAt == null && query.endAt == null)",
       ".write": "auth != null && auth.token.email_verified === true && auth.token.email === 'quangdang080420022@gmail.com'",

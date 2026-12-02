@@ -1,3 +1,5 @@
+import { normalizeShopSlug } from './normalize.js'
+
 /**
  * Shared isomorphic SEO & Site Settings configuration and builders.
  * Used by BOTH the Vue 3 SPA client AND Cloudflare Worker edge HTML/crawl handler.
@@ -627,6 +629,10 @@ export function resolveRouteSeo(
       ogTitle = title
       ogDescription = description
       ogType = 'profile'
+      const shopSegment = normalizeShopSlug(dynamicItem.slug || '') || String(dynamicItem.id || '').trim()
+      if (shopSegment) {
+        canonical = `${base}/shops/${encodeURIComponent(shopSegment)}`
+      }
       if (settings.dynamicTemplates.useRecordImageForOg) {
         const candidateImg = dynamicItem.coverImage || dynamicItem.avatar || ''
         if (candidateImg) ogImageRaw = candidateImg
@@ -807,11 +813,28 @@ export function buildSitemapXml(rawSettings, entries = {}) {
   if (settings.sitemap.includeDynamicShops && entries?.shops && typeof entries.shops === 'object') {
     const shopEntries = Object.entries(entries.shops)
       .filter(([id]) => Boolean(id))
-      .sort((a, b) => Number(b[1] || 0) - Number(a[1] || 0))
-    for (const [id, ts] of shopEntries) {
+      .map(([id, rawVal]) => {
+        if (rawVal && typeof rawVal === 'object') {
+          const slug = normalizeShopSlug(rawVal.slug || '')
+          return {
+            segment: slug || id,
+            ts: Number(rawVal.updatedAt || rawVal.ts || 0)
+          }
+        }
+        return {
+          segment: id,
+          ts: Number(rawVal || 0)
+        }
+      })
+      .sort((a, b) => b.ts - a.ts)
+
+    const seenSegments = new Set()
+    for (const entry of shopEntries) {
+      if (!entry.segment || seenSegments.has(entry.segment)) continue
+      seenSegments.add(entry.segment)
       urls.push({
-        loc: `${base}/shops/${encodeURIComponent(id)}`,
-        lastmod: toIsoDate(ts) || today,
+        loc: `${base}/shops/${encodeURIComponent(entry.segment)}`,
+        lastmod: toIsoDate(entry.ts) || today,
         changefreq: 'weekly',
         priority: '0.8'
       })

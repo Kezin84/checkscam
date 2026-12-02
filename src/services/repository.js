@@ -23,6 +23,8 @@ import {
   extractQueryPlan,
   matchRecord,
   toSafeIndexKey,
+  normalizeShopSlug,
+  isValidShopSlug,
   normalizeAccountNumber,
   normalizeAccountHolder,
   extractSocialIdentifier
@@ -158,9 +160,16 @@ export function initSiteMetaListener() {
   )
 }
 
+function isSafeRtdbKey(key) {
+  const clean = String(key || '').trim()
+  return Boolean(clean) && !/[.#$\[\]\/]/.test(clean)
+}
+
 async function fetchRecordById(collection, id) {
+  const cleanId = String(id || '').trim()
+  if (!isSafeRtdbKey(cleanId)) return null
   try {
-    const snap = await get(dbRef(db, `${collection}/${id}`))
+    const snap = await get(dbRef(db, `${collection}/${cleanId}`))
     if (!snap.exists()) return null
     return { id: snap.key, ...snap.val() }
   } catch {
@@ -178,6 +187,137 @@ export function fetchShopById(id) {
   const cleanId = String(id || '').trim()
   if (!cleanId) return Promise.resolve(null)
   return fetchRecordById('trusted_shops', cleanId)
+}
+
+export async function fetchShopBySlugOrId(rawParam) {
+  const param = String(rawParam || '').trim()
+  if (!param) return { shop: null, matchedBy: null }
+
+  const normalized = normalizeShopSlug(param)
+
+  if (normalized && isSafeRtdbKey(normalized)) {
+    try {
+      const slugSnap = await get(dbRef(db, `shop_slugs/${normalized}`))
+      const activeShopId = slugSnap.exists() ? String(slugSnap.val() || '').trim() : ''
+      if (activeShopId) {
+        const shop = await fetchRecordById('trusted_shops', activeShopId)
+        if (shop) {
+          return {
+            shop,
+            matchedBy: normalized === param ? 'slug' : 'slug-normalized'
+          }
+        }
+      }
+    } catch {
+      // Fallback to redirects / direct ID
+    }
+
+    try {
+      const redirSnap = await get(dbRef(db, `shop_slug_redirects/${normalized}`))
+      const redirShopId = redirSnap.exists() ? String(redirSnap.val() || '').trim() : ''
+      if (redirShopId) {
+        const shop = await fetchRecordById('trusted_shops', redirShopId)
+        if (shop) {
+          return {
+            shop,
+            matchedBy: 'redirect'
+          }
+        }
+      }
+    } catch {
+      // Fallback to direct ID
+    }
+  }
+
+  if (isSafeRtdbKey(param)) {
+    const shop = await fetchRecordById('trusted_shops', param)
+    if (shop) {
+      return { shop, matchedBy: 'id' }
+    }
+  }
+
+  return { shop: null, matchedBy: null }
+}
+
+export async function checkShopSlugAvailability(rawSlug, excludeShopId = null) {
+  const slug = normalizeShopSlug(rawSlug)
+  if (!slug || !isValidShopSlug(slug)) {
+    return {
+      slug,
+      valid: false,
+      available: false,
+      status: 'invalid',
+      hasRedirectConflict: false,
+      conflictOwnerId: null,
+      conflictName: '',
+      message: 'Slug tối thiểu 2 ký tự, chỉ gồm chữ thường không dấu, số và dấu gạch ngang (-).'
+    }
+  }
+
+  const [activeSnap, redirectSnap] = await Promise.all([
+    get(dbRef(db, `shop_slugs/${slug}`)).catch(() => null),
+    get(dbRef(db, `shop_slug_redirects/${slug}`)).catch(() => null)
+  ])
+
+  const activeOwnerId = activeSnap?.exists?.() ? String(activeSnap.val() || '').trim() : ''
+  if (activeOwnerId && activeOwnerId !== excludeShopId) {
+    const ownerShop = await fetchRecordById('trusted_shops', activeOwnerId)
+    if (ownerShop) {
+      return {
+        slug,
+        valid: true,
+        available: false,
+        status: 'taken',
+        hasRedirectConflict: false,
+        conflictOwnerId: activeOwnerId,
+        conflictName: ownerShop.shopName || activeOwnerId,
+        message: `Slug "${slug}" đã được dùng cho shop "${ownerShop.shopName || activeOwnerId}". Vui lòng đổi sang slug khác để tránh trùng URL.`
+      }
+    }
+  }
+
+  const redirectOwnerId = redirectSnap?.exists?.() ? String(redirectSnap.val() || '').trim() : ''
+  if (redirectOwnerId && redirectOwnerId !== excludeShopId) {
+    const ownerShop = await fetchRecordById('trusted_shops', redirectOwnerId)
+    if (ownerShop) {
+      return {
+        slug,
+        valid: true,
+        available: true,
+        status: 'redirect-conflict',
+        hasRedirectConflict: true,
+        conflictOwnerId: redirectOwnerId,
+        conflictName: ownerShop.shopName || redirectOwnerId,
+        message: `Slug "${slug}" đang là đường dẫn cũ chuyển hướng về shop "${ownerShop.shopName || redirectOwnerId}". Nên đổi slug khác để không ảnh hưởng link cũ (nếu lưu, đường dẫn này sẽ chuyển sang shop mới).`
+      }
+    }
+  }
+
+  return {
+    slug,
+    valid: true,
+    available: true,
+    status: redirectOwnerId === excludeShopId ? 'own-redirect' : 'available',
+    hasRedirectConflict: false,
+    conflictOwnerId: null,
+    conflictName: '',
+    message: ''
+  }
+}
+
+export async function suggestAvailableShopSlug(rawBase, excludeShopId = null) {
+  let base = normalizeShopSlug(rawBase)
+  if (!base) base = 'shop-uy-tin'
+  else if (base.length < 2) base = `${base}-shop`
+
+  for (let i = 1; i <= 50; i += 1) {
+    const candidate = i === 1 ? base : `${base.slice(0, 74).replace(/-+$/g, '')}-${i}`
+    const check = await checkShopSlugAvailability(candidate, excludeShopId)
+    if (check.valid && check.available && !check.hasRedirectConflict) {
+      return candidate
+    }
+  }
+  return `${base.slice(0, 68).replace(/-+$/g, '')}-${Date.now().toString(36).slice(-5)}`
 }
 
 // Paginated server fetch for /alerts and Admin reports tab
@@ -302,7 +442,7 @@ export async function searchRecordsOnServer(
         }
       }
     } else if (kind.toLowerCase() === 'shops' && includeShops) {
-      const shop = await fetchRecordById('trusted_shops', decodedId)
+      const { shop } = await fetchShopBySlugOrId(decodedId)
       if (shop) {
         return {
           reports: [],
@@ -587,14 +727,25 @@ function sanitizePosition(pos = '') {
   return `${x}% ${y}%`
 }
 
-export function prepareTrustedShopPayload(raw, existingCreatedAt = null) {
+export function prepareTrustedShopPayload(raw, existingCreatedAt = null, slugOptions = {}) {
   const bankAccounts = sanitizeBankAccounts(raw.bankAccounts)
   const socials = sanitizeSocials(raw.socials)
   const shopName = String(raw.shopName || '').trim()
   const category = String(raw.category || '').trim()
+  const resolvedSlug = normalizeShopSlug(slugOptions.slug ?? raw.slug ?? shopName)
+  const rawPrev = Array.isArray(slugOptions.previousSlugs)
+    ? slugOptions.previousSlugs
+    : Array.isArray(raw.previousSlugs)
+      ? raw.previousSlugs
+      : []
+  const previousSlugs = Array.from(
+    new Set(rawPrev.map((s) => normalizeShopSlug(s)).filter((s) => s && s !== resolvedSlug))
+  )
 
   const base = {
     shopName,
+    slug: resolvedSlug,
+    previousSlugs,
     ownerName: String(raw.ownerName || '').trim(),
     address: String(raw.address || '').trim(),
     avatar: String(raw.avatar || '').trim(),
@@ -793,7 +944,11 @@ export async function syncSitemapEntriesFromDatabase() {
   if (rawShops && typeof rawShops === 'object') {
     for (const [id, item] of Object.entries(rawShops)) {
       if (item && typeof item === 'object') {
-        shops[id] = Number(item.updatedAt || item.createdAt || Date.now())
+        const slug = normalizeShopSlug(item.slug || '')
+        shops[id] = {
+          slug: slug || id,
+          updatedAt: Number(item.updatedAt || item.createdAt || Date.now())
+        }
       }
     }
   }
@@ -927,7 +1082,7 @@ export async function deleteApprovedReport(reportId) {
   bumpFeedCache()
 }
 
-// Admin CRUD for trusted_shops (atomic index + category + sitemap sync)
+// Admin CRUD for trusted_shops (atomic index + slug + redirect + category + sitemap sync)
 export async function saveTrustedShop(raw, shopId = null) {
   const isNew = !shopId
   const targetId = shopId || push(dbRef(db, 'trusted_shops')).key
@@ -938,12 +1093,62 @@ export async function saveTrustedShop(raw, shopId = null) {
     oldData = oldSnap.exists() ? oldSnap.val() : null
   }
 
-  const payload = prepareTrustedShopPayload(raw, oldData?.createdAt || raw.createdAt)
+  const desiredSlug = normalizeShopSlug(raw.slug || raw.shopName || '')
+  if (!desiredSlug || !isValidShopSlug(desiredSlug)) {
+    throw new Error(
+      'Đường dẫn slug không hợp lệ (tối thiểu 2 ký tự, chỉ gồm chữ thường không dấu, số và dấu gạch ngang).'
+    )
+  }
+
+  const slugCheck = await checkShopSlugAvailability(desiredSlug, targetId)
+  if (!slugCheck.valid || !slugCheck.available) {
+    throw new Error(
+      slugCheck.message ||
+        `Slug "${desiredSlug}" đã được sử dụng cho shop khác. Vui lòng đổi sang slug khác để tránh trùng URL.`
+    )
+  }
+
+  const oldSlug = normalizeShopSlug(oldData?.slug || '')
+  const prevSet = new Set(
+    (Array.isArray(oldData?.previousSlugs) ? oldData.previousSlugs : [])
+      .map((s) => normalizeShopSlug(s))
+      .filter(Boolean)
+  )
+  if (oldSlug && oldSlug !== desiredSlug) {
+    prevSet.add(oldSlug)
+  }
+  prevSet.delete(desiredSlug)
+
+  const payload = prepareTrustedShopPayload(raw, oldData?.createdAt || raw.createdAt, {
+    slug: desiredSlug,
+    previousSlugs: Array.from(prevSet)
+  })
   const oldCatKey = oldData?.categoryKey || (oldData?.category ? toSafeIndexKey(oldData.category) : '')
 
   const updates = {
     [`trusted_shops/${targetId}`]: payload,
-    [`site_meta/sitemapEntries/shops/${targetId}`]: payload.updatedAt
+    [`site_meta/sitemapEntries/shops/${targetId}`]: {
+      slug: desiredSlug,
+      updatedAt: payload.updatedAt
+    },
+    [`shop_slugs/${desiredSlug}`]: targetId,
+    [`shop_slug_redirects/${desiredSlug}`]: null
+  }
+
+  if (oldSlug && oldSlug !== desiredSlug) {
+    updates[`shop_slugs/${oldSlug}`] = null
+    updates[`shop_slug_redirects/${oldSlug}`] = targetId
+  }
+
+  // If reclaiming an old redirect from another shop, clean its previousSlugs array as well
+  if (slugCheck.hasRedirectConflict && slugCheck.conflictOwnerId && slugCheck.conflictOwnerId !== targetId) {
+    const otherShop = await fetchRecordById('trusted_shops', slugCheck.conflictOwnerId)
+    if (otherShop && Array.isArray(otherShop.previousSlugs)) {
+      const cleanedPrev = otherShop.previousSlugs
+        .map((s) => normalizeShopSlug(s))
+        .filter((s) => s && s !== desiredSlug)
+      updates[`trusted_shops/${slugCheck.conflictOwnerId}/previousSlugs`] = cleanedPrev
+    }
   }
 
   for (const oldKey of oldData?.indexKeys || []) {
@@ -968,6 +1173,7 @@ export async function saveTrustedShop(raw, shopId = null) {
     newCatLabel: payload.category
   })
   bumpFeedCache()
+  purgeEdgeSeoCache().catch(() => {})
   return targetId
 }
 
@@ -976,11 +1182,31 @@ export async function deleteTrustedShop(shopId) {
   if (!oldSnap.exists()) return
   const oldData = oldSnap.val()
   const oldCatKey = oldData?.categoryKey || (oldData?.category ? toSafeIndexKey(oldData.category) : '')
+  const oldSlug = normalizeShopSlug(oldData?.slug || '')
+  const prevSlugs = Array.isArray(oldData?.previousSlugs)
+    ? oldData.previousSlugs.map((s) => normalizeShopSlug(s)).filter(Boolean)
+    : []
 
   const updates = {
     [`trusted_shops/${shopId}`]: null,
     [`site_meta/sitemapEntries/shops/${shopId}`]: null
   }
+
+  if (oldSlug && isSafeRtdbKey(oldSlug)) {
+    const curSlugSnap = await get(dbRef(db, `shop_slugs/${oldSlug}`)).catch(() => null)
+    if (curSlugSnap?.exists?.() && String(curSlugSnap.val() || '') === shopId) {
+      updates[`shop_slugs/${oldSlug}`] = null
+    }
+  }
+
+  for (const prev of prevSlugs) {
+    if (!isSafeRtdbKey(prev)) continue
+    const redirSnap = await get(dbRef(db, `shop_slug_redirects/${prev}`)).catch(() => null)
+    if (redirSnap?.exists?.() && String(redirSnap.val() || '') === shopId) {
+      updates[`shop_slug_redirects/${prev}`] = null
+    }
+  }
+
   for (const oldKey of oldData?.indexKeys || []) {
     updates[`lookup_index/${oldKey}/shop_${shopId}`] = null
   }
@@ -996,6 +1222,104 @@ export async function deleteTrustedShop(shopId) {
     newCatLabel: ''
   })
   bumpFeedCache()
+  purgeEdgeSeoCache().catch(() => {})
+}
+
+// Admin utility: generate & index unique slugs for legacy shops that were created before slug support
+export async function backfillMissingShopSlugs() {
+  const [shopsSnap, slugsSnap, redirectsSnap] = await Promise.all([
+    get(dbRef(db, 'trusted_shops')),
+    get(dbRef(db, 'shop_slugs')).catch(() => null),
+    get(dbRef(db, 'shop_slug_redirects')).catch(() => null)
+  ])
+
+  const rawShops = shopsSnap.val() || {}
+  const existingSlugs = slugsSnap?.val?.() || {}
+  const existingRedirects = redirectsSnap?.val?.() || {}
+
+  // Track claimed slugs: slug -> ownerId
+  const claimed = new Map()
+  for (const [slug, ownerId] of Object.entries(existingSlugs)) {
+    if (ownerId && rawShops[ownerId]) {
+      claimed.set(slug, String(ownerId))
+    }
+  }
+  for (const [slug, ownerId] of Object.entries(existingRedirects)) {
+    if (ownerId && rawShops[ownerId] && !claimed.has(slug)) {
+      claimed.set(slug, String(ownerId))
+    }
+  }
+
+  const updates = {}
+  let updatedCount = 0
+  const entries = Object.entries(rawShops).sort(
+    (a, b) => Number(a[1]?.createdAt || 0) - Number(b[1]?.createdAt || 0)
+  )
+
+  for (const [id, shop] of entries) {
+    if (!shop || typeof shop !== 'object') continue
+    const existingSlug = normalizeShopSlug(shop.slug || '')
+    const alreadyIndexed =
+      existingSlug &&
+      isValidShopSlug(existingSlug) &&
+      existingSlugs[existingSlug] === id
+
+    if (alreadyIndexed) {
+      updates[`site_meta/sitemapEntries/shops/${id}`] = {
+        slug: existingSlug,
+        updatedAt: Number(shop.updatedAt || shop.createdAt || Date.now())
+      }
+      continue
+    }
+
+    let base = existingSlug || normalizeShopSlug(shop.shopName || '')
+    if (!base) base = 'shop-uy-tin'
+    else if (base.length < 2) base = `${base}-shop`
+
+    let chosen = ''
+    for (let i = 1; i <= 200; i += 1) {
+      const candidate = i === 1 ? base : `${base.slice(0, 74).replace(/-+$/g, '')}-${i}`
+      const owner = claimed.get(candidate)
+      if (!owner || owner === id) {
+        chosen = candidate
+        break
+      }
+    }
+    if (!chosen) {
+      chosen = `${base.slice(0, 66).replace(/-+$/g, '')}-${id.replace(/[^a-zA-Z0-9]/g, '').toLowerCase().slice(-6)}`
+    }
+
+    claimed.set(chosen, id)
+    const updatedShop = { ...shop, slug: chosen }
+    const nextSearch = buildSearchPayload(updatedShop)
+    const nextIndexKeys = buildIndexTokens(updatedShop)
+
+    updates[`trusted_shops/${id}/slug`] = chosen
+    updates[`trusted_shops/${id}/exactTokens`] = nextSearch.exactTokens
+    updates[`trusted_shops/${id}/searchText`] = nextSearch.searchText
+    updates[`trusted_shops/${id}/indexKeys`] = nextIndexKeys
+    updates[`shop_slugs/${chosen}`] = id
+    updates[`shop_slug_redirects/${chosen}`] = null
+    updates[`site_meta/sitemapEntries/shops/${id}`] = {
+      slug: chosen,
+      updatedAt: Number(shop.updatedAt || shop.createdAt || Date.now())
+    }
+    for (const k of nextIndexKeys) {
+      updates[`lookup_index/${k}/shop_${id}`] = 1
+    }
+    updatedCount += 1
+  }
+
+  if (Object.keys(updates).length > 0) {
+    await update(dbRef(db), updates)
+    bumpFeedCache()
+    await purgeEdgeSeoCache().catch(() => {})
+  }
+
+  return {
+    updatedCount,
+    totalShops: entries.length
+  }
 }
 
 export function useRepository() {

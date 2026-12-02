@@ -54,6 +54,26 @@ export function toSafeIndexKey(str = '') {
     .slice(0, 120)
 }
 
+export function normalizeShopSlug(str = '') {
+  return stripVietnamese(str)
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 80)
+    .replace(/-+$/g, '')
+}
+
+export function isValidShopSlug(slug = '') {
+  const s = String(slug || '').trim()
+  return s.length >= 2 && s.length <= 80 && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(s)
+}
+
+export function getShopPublicSegment(shop = null) {
+  const slug = normalizeShopSlug(shop?.slug || '')
+  if (slug) return slug
+  return String(shop?.id || '').trim()
+}
+
 export function normalizeAccountNumber(str = '') {
   return String(str)
     .replace(/[\s.\-_]/g, '')
@@ -171,6 +191,7 @@ export function buildSearchPayload(record) {
 
   if (record.subjectName) textParts.push(record.subjectName)
   if (record.shopName) textParts.push(record.shopName)
+  if (record.slug) textParts.push(record.slug)
   if (record.ownerName) textParts.push(record.ownerName)
   if (record.address) textParts.push(record.address)
   if (record.category) textParts.push(record.category)
@@ -228,6 +249,10 @@ export function buildIndexTokens(record = {}) {
 
   addWordsAndCompact(record.subjectName)
   addWordsAndCompact(record.shopName)
+  if (record.slug) {
+    addKey(record.slug)
+    addWordsAndCompact(record.slug)
+  }
   addWordsAndCompact(record.ownerName)
   addWordsAndCompact(record.address)
   addWordsAndCompact(record.category)

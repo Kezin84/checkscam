@@ -166,8 +166,6 @@ const {
     <!-- Screen 1: Centered Hero -->
     <section class="hero-centred" aria-labelledby="hero-heading">
       <div class="wrap hero-centred__inner">
-        <span class="stamp enter-rise-1">Cộng đồng người Việt tại Philippines</span>
-
         <h1 id="hero-heading" class="hero-centred__h1 enter-rise-1">
           Tra cứu thông tin Shop Việt tại Philippines trước khi giao dịch.
         </h1>
@@ -220,11 +218,51 @@ const {
               </svg>
             </button>
           </div>
-
-          <div class="search-bar__hints">
-            <span>Hỗ trợ đối chiếu Shop Việt tại Philippines (đổi Peso - VND, đồ Việt, vé máy bay, trung gian...) · Tự động lọc UID Facebook và chuẩn hóa đầu số +84 / +63.</span>
-          </div>
         </form>
+
+        <div class="hero-community enter-rise-3">
+          <a
+            href="https://t.me/checkluadaophibiz"
+            target="_blank"
+            rel="noopener noreferrer"
+            class="hero-tg-btn"
+          >
+            <span class="hero-tg-btn__head">
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" aria-hidden="true">
+                <circle cx="12" cy="12" r="11.5" fill="#FFFFFF" />
+                <path
+                  fill="#24A1DE"
+                  d="M11.944 0A12 12 0 0 0 0 12a12 12 0 0 0 12 12 12 12 0 0 0 12-12A12 12 0 0 0 12 0a12 12 0 0 0-.056 0zm4.962 7.224c.1-.002.321.023.465.14a.506.506 0 0 1 .171.325c.016.093.036.306.02.472-.18 1.898-.962 6.502-1.36 8.627-.168.9-.499 1.201-.82 1.23-.696.065-1.225-.46-1.9-.902-1.056-.693-1.653-1.124-2.678-1.8-1.185-.78-.417-1.21.258-1.91.177-.184 3.247-2.977 3.307-3.23.007-.032.014-.15-.056-.212s-.174-.041-.249-.024c-.106.024-1.793 1.14-5.061 3.345-.48.33-.913.49-1.302.48-.428-.008-1.252-.241-1.865-.44-.752-.245-1.349-.374-1.297-.789.027-.216.325-.437.893-.663 3.498-1.524 5.83-2.529 6.998-3.014 3.332-1.386 4.025-1.627 4.476-1.635z"
+                />
+              </svg>
+              <span class="hero-tg-btn__label">Kênh<span class="hero-tg-btn__colon">:</span></span>
+            </span>
+            <strong class="mono hero-tg-btn__handle">@checkluadaophibiz</strong>
+          </a>
+
+          <a
+            href="https://t.me/nguoiviettaiphilip"
+            target="_blank"
+            rel="noopener noreferrer"
+            class="hero-tg-btn"
+          >
+            <span class="hero-tg-btn__head">
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" aria-hidden="true">
+                <circle cx="12" cy="12" r="11.5" fill="#FFFFFF" />
+                <path
+                  fill="#24A1DE"
+                  d="M11.944 0A12 12 0 0 0 0 12a12 12 0 0 0 12 12 12 12 0 0 0 12-12A12 12 0 0 0 12 0a12 12 0 0 0-.056 0zm4.962 7.224c.1-.002.321.023.465.14a.506.506 0 0 1 .171.325c.016.093.036.306.02.472-.18 1.898-.962 6.502-1.36 8.627-.168.9-.499 1.201-.82 1.23-.696.065-1.225-.46-1.9-.902-1.056-.693-1.653-1.124-2.678-1.8-1.185-.78-.417-1.21.258-1.91.177-.184 3.247-2.977 3.307-3.23.007-.032.014-.15-.056-.212s-.174-.041-.249-.024c-.106.024-1.793 1.14-5.061 3.345-.48.33-.913.49-1.302.48-.428-.008-1.252-.241-1.865-.44-.752-.245-1.349-.374-1.297-.789.027-.216.325-.437.893-.663 3.498-1.524 5.83-2.529 6.998-3.014 3.332-1.386 4.025-1.627 4.476-1.635z"
+                />
+              </svg>
+              <span class="hero-tg-btn__label">Nhóm<span class="hero-tg-btn__colon">:</span></span>
+            </span>
+            <strong class="mono hero-tg-btn__handle">@nguoiviettaiphilip</strong>
+          </a>
+        </div>
+
+        <div class="search-bar__hints enter-rise-3">
+          <span>Hỗ trợ đối chiếu Shop Việt tại Philippines (đổi Peso - VND, đồ Việt, vé máy bay, trung gian...) · Tự động lọc UID Facebook và chuẩn hóa đầu số +84 / +63.</span>
+        </div>
       </div>
     </section>
 
@@ -399,6 +437,70 @@ const {
   gap: var(--s-5);
 }
 
+.hero-community {
+  width: min(100%, 760px);
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  margin-top: calc(12px - var(--s-5));
+}
+
+.hero-tg-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 6px 14px;
+  border-radius: 999px;
+  border: 1px solid rgba(36, 161, 222, 0.34);
+  background: var(--p-card);
+  color: var(--p-ink);
+  font-size: var(--t-small);
+  font-weight: 500;
+  line-height: 1.2;
+  min-width: 0;
+  transition:
+    transform var(--m-out) var(--ease),
+    border-color var(--m-out) var(--ease),
+    background-color var(--m-out) var(--ease),
+    box-shadow var(--m-out) var(--ease);
+}
+
+.hero-tg-btn__head {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.hero-tg-btn svg {
+  flex-shrink: 0;
+}
+
+.hero-tg-btn__handle {
+  color: #167db1;
+  font-weight: 600;
+  min-width: 0;
+  white-space: nowrap;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .hero-tg-btn:hover {
+    transform: translateY(-1px);
+    border-color: #24a1de;
+    background: #f0f9ff;
+    box-shadow: 0 4px 12px rgba(36, 161, 222, 0.14);
+    transition-duration: var(--m-in);
+  }
+}
+
+.hero-tg-btn:active {
+  transform: translateY(1px) scale(0.985);
+}
+
 .hero-centred__h1 {
   max-width: 23ch;
 }
@@ -489,6 +591,7 @@ const {
   color: var(--p-muted);
   text-align: center;
   max-width: 60ch;
+  margin-top: calc(10px - var(--s-5));
 }
 
 /* Search Verdict Section */
@@ -627,6 +730,29 @@ const {
   }
   .search-bar__submit {
     width: 100%;
+  }
+  .hero-community {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+  .hero-tg-btn {
+    flex-direction: column;
+    gap: 3px;
+    padding: 9px 8px;
+    border-radius: 14px;
+  }
+  .hero-tg-btn__label {
+    font-size: 13px;
+  }
+  .hero-tg-btn__colon {
+    display: none;
+  }
+  .hero-tg-btn__handle {
+    font-size: 11px;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
 }
 </style>

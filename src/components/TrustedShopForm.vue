@@ -5,12 +5,18 @@ import PlatformSelect from './PlatformSelect.vue'
 import EvidenceUploader from './EvidenceUploader.vue'
 import ShopDossierCard from './ShopDossierCard.vue'
 import PlatformIcon from './icons/PlatformIcon.vue'
-import { useRepository } from '@/services/repository'
+import {
+  useRepository,
+  checkShopSlugAvailability,
+  suggestAvailableShopSlug
+} from '@/services/repository'
 import {
   SHOP_CATEGORIES,
   detectPlatformFromInput,
   extractSocialIdentifier,
-  normalizeAccountHolder
+  normalizeAccountHolder,
+  normalizeShopSlug,
+  isValidShopSlug
 } from '@/utils/normalize'
 
 const props = defineProps({
@@ -25,7 +31,7 @@ const props = defineProps({
 })
 
 const emit = defineEmits(['submit', 'cancel'])
-const { siteMeta } = useRepository()
+const { siteMeta, seoSettings } = useRepository()
 
 function emptySocial() {
   return {
@@ -79,6 +85,8 @@ function createInitialState(src) {
   const coverPos = parsePosition(src?.coverPosition)
   return {
     shopName: src?.shopName || '',
+    slug: src?.slug || normalizeShopSlug(src?.shopName || ''),
+    previousSlugs: Array.isArray(src?.previousSlugs) ? [...src.previousSlugs] : [],
     ownerName: src?.ownerName || '',
     address: src?.address || '',
     category: src?.category || '',
@@ -112,11 +120,160 @@ const coverUploading = ref(false)
 const galleryUploading = ref(false)
 const isUploading = computed(() => avatarUploading.value || coverUploading.value || galleryUploading.value)
 const categoryModalOpen = ref(false)
+const slugInputRef = ref(null)
+const slugManuallyEdited = ref(Boolean(props.initialData?.slug))
+const suggestingSlug = ref(false)
+const slugCheckingBeforeSubmit = ref(false)
+const slugCheckState = reactive({
+  checking: false,
+  status: 'idle', // 'idle' | 'available' | 'own-redirect' | 'taken' | 'redirect-conflict' | 'invalid'
+  checkedSlug: '',
+  message: '',
+  conflictName: ''
+})
+let slugCheckTimer = null
+let slugCheckReqId = 0
+
 const errors = reactive({
   shopName: '',
+  slug: '',
   category: '',
   identifier: ''
 })
+
+const initialShopId = computed(() => props.initialData?.id || null)
+const initialSlug = computed(() => normalizeShopSlug(props.initialData?.slug || ''))
+const normalizedSlug = computed(() => normalizeShopSlug(form.slug))
+const fullSlugPreviewUrl = computed(() => {
+  const fallbackBase =
+    typeof window !== 'undefined' ? window.location.origin : 'https://checkluadao.online'
+  const base = String(seoSettings.value?.canonicalBase || fallbackBase)
+    .trim()
+    .replace(/\/+$/, '')
+  return normalizedSlug.value ? `${base}/shops/${normalizedSlug.value}` : `${base}/shops/...`
+})
+const willCreateRedirect = computed(() => {
+  return Boolean(
+    initialSlug.value &&
+      normalizedSlug.value &&
+      normalizedSlug.value !== initialSlug.value &&
+      isValidShopSlug(normalizedSlug.value) &&
+      slugCheckState.status !== 'taken'
+  )
+})
+
+async function runSlugCheck(rawSlug) {
+  const clean = normalizeShopSlug(rawSlug)
+  const reqId = ++slugCheckReqId
+  if (!clean) {
+    slugCheckState.checking = false
+    slugCheckState.status = 'idle'
+    slugCheckState.checkedSlug = ''
+    slugCheckState.message = ''
+    slugCheckState.conflictName = ''
+    return { slug: '', valid: false, available: false, status: 'invalid', message: '' }
+  }
+  if (!isValidShopSlug(clean)) {
+    const msg = 'Slug tối thiểu 2 ký tự, chỉ gồm chữ thường không dấu, số và dấu gạch ngang (-).'
+    slugCheckState.checking = false
+    slugCheckState.status = 'invalid'
+    slugCheckState.checkedSlug = clean
+    slugCheckState.message = msg
+    slugCheckState.conflictName = ''
+    return { slug: clean, valid: false, available: false, status: 'invalid', message: msg }
+  }
+
+  slugCheckState.checking = true
+  try {
+    const res = await checkShopSlugAvailability(clean, initialShopId.value)
+    if (reqId !== slugCheckReqId) return res
+    slugCheckState.checking = false
+    slugCheckState.status = res.status
+    slugCheckState.checkedSlug = res.slug
+    slugCheckState.message = res.message || ''
+    slugCheckState.conflictName = res.conflictName || ''
+    return res
+  } catch {
+    if (reqId === slugCheckReqId) {
+      slugCheckState.checking = false
+      slugCheckState.status = 'idle'
+    }
+    return { slug: clean, valid: true, available: true, status: 'idle', message: '' }
+  }
+}
+
+function scheduleSlugCheck(slugVal, immediate = false) {
+  if (slugCheckTimer) {
+    clearTimeout(slugCheckTimer)
+    slugCheckTimer = null
+  }
+  const clean = normalizeShopSlug(slugVal)
+  if (!clean) {
+    slugCheckReqId += 1
+    slugCheckState.checking = false
+    slugCheckState.status = 'idle'
+    slugCheckState.checkedSlug = ''
+    slugCheckState.message = ''
+    slugCheckState.conflictName = ''
+    return
+  }
+  if (!isValidShopSlug(clean)) {
+    slugCheckReqId += 1
+    slugCheckState.checking = false
+    slugCheckState.status = 'invalid'
+    slugCheckState.checkedSlug = clean
+    slugCheckState.message =
+      'Slug tối thiểu 2 ký tự, chỉ gồm chữ thường không dấu, số và dấu gạch ngang (-).'
+    slugCheckState.conflictName = ''
+    return
+  }
+  if (immediate) {
+    runSlugCheck(clean)
+    return
+  }
+  slugCheckState.checking = true
+  slugCheckTimer = setTimeout(() => {
+    slugCheckTimer = null
+    runSlugCheck(clean)
+  }, 320)
+}
+
+function onSlugInput() {
+  slugManuallyEdited.value = true
+  errors.slug = ''
+}
+
+function onSlugBlur() {
+  const clean = normalizeShopSlug(form.slug)
+  if (form.slug !== clean) {
+    form.slug = clean
+  }
+  if (clean) {
+    scheduleSlugCheck(clean, true)
+  }
+}
+
+function regenerateSlugFromName() {
+  slugManuallyEdited.value = false
+  errors.slug = ''
+  const next = normalizeShopSlug(form.shopName)
+  form.slug = next
+  scheduleSlugCheck(next, true)
+}
+
+async function applySuggestedSlug() {
+  suggestingSlug.value = true
+  errors.slug = ''
+  try {
+    const base = normalizedSlug.value || form.shopName || 'shop-uy-tin'
+    const suggested = await suggestAvailableShopSlug(base, initialShopId.value)
+    slugManuallyEdited.value = true
+    form.slug = suggested
+    await runSlugCheck(suggested)
+  } finally {
+    suggestingSlug.value = false
+  }
+}
 
 const categoryChoices = computed(() => {
   const map = new Map()
@@ -149,18 +306,40 @@ function onModalKeydown(e) {
 
 onMounted(() => {
   window.addEventListener('keydown', onModalKeydown)
+  if (form.slug) {
+    scheduleSlugCheck(form.slug, true)
+  }
 })
 
 onBeforeUnmount(() => {
   window.removeEventListener('keydown', onModalKeydown)
+  if (slugCheckTimer) {
+    clearTimeout(slugCheckTimer)
+    slugCheckTimer = null
+  }
 })
 
 watch(
   () => props.initialData,
   (next) => {
     Object.assign(form, createInitialState(next))
+    slugManuallyEdited.value = Boolean(next?.slug)
+    errors.slug = ''
+    scheduleSlugCheck(form.slug, true)
   }
 )
+
+watch(
+  () => form.shopName,
+  (nextName) => {
+    if (slugManuallyEdited.value) return
+    form.slug = normalizeShopSlug(nextName)
+  }
+)
+
+watch(normalizedSlug, (nextSlug) => {
+  scheduleSlugCheck(nextSlug, false)
+})
 
 function onSocialUrlBlur(soc) {
   if (!soc.url) return
@@ -225,6 +404,8 @@ function applyCoverPreset(preset) {
 const previewShop = computed(() => {
   const shopName = form.shopName.trim() || 'Tên Shop (Xem trước)'
   return {
+    id: props.initialData?.id || '',
+    slug: normalizedSlug.value,
     shopName,
     ownerName: form.ownerName.trim(),
     address: form.address.trim(),
@@ -249,13 +430,21 @@ const previewShop = computed(() => {
   }
 })
 
-function handleSubmit() {
+async function handleSubmit() {
   errors.shopName = ''
+  errors.slug = ''
   errors.category = ''
   errors.identifier = ''
 
   if (!form.shopName.trim()) {
     errors.shopName = 'Nhập tên shop hoặc đơn vị được xác minh.'
+  }
+
+  const cleanSlug = normalizeShopSlug(form.slug || form.shopName)
+  form.slug = cleanSlug
+  if (!cleanSlug || !isValidShopSlug(cleanSlug)) {
+    errors.slug =
+      'Nhập đường dẫn slug tối thiểu 2 ký tự (chỉ gồm chữ thường không dấu, số và dấu gạch ngang -).'
   }
 
   if (!form.category.trim()) {
@@ -268,10 +457,28 @@ function handleSubmit() {
     errors.identifier = 'Cần khai báo ít nhất 1 Số tài khoản chính chủ hoặc 1 kênh MXH chính thức.'
   }
 
-  if (errors.shopName || errors.category || errors.identifier) return
+  if (errors.shopName || errors.slug || errors.category || errors.identifier) return
+
+  slugCheckingBeforeSubmit.value = true
+  let checkRes = null
+  try {
+    checkRes = await runSlugCheck(cleanSlug)
+  } finally {
+    slugCheckingBeforeSubmit.value = false
+  }
+
+  if (!checkRes?.valid || !checkRes?.available) {
+    errors.slug =
+      checkRes?.message ||
+      `Slug "${cleanSlug}" đã được dùng cho shop khác. Vui lòng đổi sang slug khác để tránh trùng URL.`
+    slugInputRef.value?.focus?.()
+    slugInputRef.value?.scrollIntoView?.({ behavior: 'smooth', block: 'center' })
+    return
+  }
 
   emit('submit', {
     shopName: form.shopName.trim(),
+    slug: cleanSlug,
     ownerName: form.ownerName.trim(),
     address: form.address.trim(),
     category: form.category.trim(),
@@ -323,6 +530,111 @@ function handleSubmit() {
             placeholder="Ví dụ: Trần Văn Kiên"
           />
         </div>
+      </div>
+
+      <div class="field">
+        <div class="slug-label-row">
+          <label for="sf-slug" class="field__label">Đường dẫn URL (Slug) *</label>
+          <button
+            type="button"
+            class="slug-action-link"
+            :disabled="!form.shopName.trim()"
+            @click="regenerateSlugFromName"
+          >
+            Tạo tự động từ tên shop
+          </button>
+        </div>
+
+        <div
+          class="slug-input-group"
+          :class="{
+            'is-error': Boolean(errors.slug || slugCheckState.status === 'taken' || slugCheckState.status === 'invalid'),
+            'is-warn': slugCheckState.status === 'redirect-conflict',
+            'is-ok': !errors.slug && (slugCheckState.status === 'available' || slugCheckState.status === 'own-redirect')
+          }"
+        >
+          <span class="mono slug-input-group__prefix">/shops/</span>
+          <input
+            id="sf-slug"
+            ref="slugInputRef"
+            v-model="form.slug"
+            type="text"
+            class="mono slug-input-group__input"
+            placeholder="hoang-kien-mobile"
+            autocomplete="off"
+            spellcheck="false"
+            :aria-invalid="errors.slug || slugCheckState.status === 'taken' ? 'true' : undefined"
+            @input="onSlugInput"
+            @blur="onSlugBlur"
+          />
+        </div>
+
+        <div class="slug-preview-url mono">
+          Link đầy đủ: <strong>{{ fullSlugPreviewUrl }}</strong>
+        </div>
+
+        <!-- Duplicate active slug alert (blocks save) -->
+        <div
+          v-if="slugCheckState.status === 'taken' || errors.slug"
+          class="slug-notice slug-notice--danger"
+          role="alert"
+        >
+          <p>{{ errors.slug || slugCheckState.message }}</p>
+          <button
+            v-if="slugCheckState.status === 'taken'"
+            type="button"
+            class="btn btn--secondary btn--sm slug-notice__btn"
+            :disabled="suggestingSlug"
+            @click="applySuggestedSlug"
+          >
+            {{ suggestingSlug ? 'Đang tạo gợi ý...' : 'Đổi sang slug không trùng' }}
+          </button>
+        </div>
+
+        <!-- Redirect conflict warning (another shop used this slug before) -->
+        <div
+          v-else-if="slugCheckState.status === 'redirect-conflict'"
+          class="slug-notice slug-notice--warn"
+          role="status"
+        >
+          <p>{{ slugCheckState.message }}</p>
+          <button
+            type="button"
+            class="btn btn--secondary btn--sm slug-notice__btn"
+            :disabled="suggestingSlug"
+            @click="applySuggestedSlug"
+          >
+            {{ suggestingSlug ? 'Đang tạo gợi ý...' : 'Gợi ý slug mới' }}
+          </button>
+        </div>
+
+        <p v-else-if="slugCheckState.status === 'invalid'" class="field__error">
+          {{ slugCheckState.message }}
+        </p>
+
+        <p v-else-if="slugCheckState.checking" class="slug-status slug-status--muted">
+          Đang kiểm tra trùng lặp đường dẫn...
+        </p>
+
+        <p
+          v-else-if="slugCheckState.status === 'available' || slugCheckState.status === 'own-redirect'"
+          class="slug-status slug-status--ok"
+        >
+          ✓ Đường dẫn khả dụng, không bị trùng lặp.
+        </p>
+
+        <!-- Redirect preservation info when editing an existing shop's slug -->
+        <div v-if="willCreateRedirect" class="slug-notice slug-notice--info">
+          <p>
+            Link cũ <code class="mono">/shops/{{ initialSlug }}</code> sẽ tự động giữ chuyển hướng (301) sang
+            <code class="mono">/shops/{{ normalizedSlug }}</code> sau khi lưu.
+          </p>
+        </div>
+
+        <p v-if="form.previousSlugs.length" class="slug-history muted">
+          Link cũ đang chuyển hướng về shop này:
+          <span class="mono">{{ form.previousSlugs.map((s) => `/shops/${s}`).join(', ') }}</span>
+        </p>
       </div>
 
       <div class="field">
@@ -656,8 +968,20 @@ function handleSubmit() {
 
     <div class="shop-form__actions">
       <button type="button" class="btn btn--secondary" @click="emit('cancel')">Hủy</button>
-      <button type="submit" class="btn btn--primary" :disabled="submitting || isUploading">
-        {{ isUploading ? 'Đang tải ảnh...' : submitting ? 'Đang lưu...' : 'Lưu hồ sơ Shop đã xác minh' }}
+      <button
+        type="submit"
+        class="btn btn--primary"
+        :disabled="submitting || isUploading || slugCheckingBeforeSubmit || slugCheckState.status === 'taken'"
+      >
+        {{
+          isUploading
+            ? 'Đang tải ảnh...'
+            : slugCheckingBeforeSubmit
+              ? 'Đang kiểm tra URL...'
+              : submitting
+                ? 'Đang lưu...'
+                : 'Lưu hồ sơ Shop đã xác minh'
+        }}
       </button>
     </div>
 
@@ -962,6 +1286,159 @@ function handleSubmit() {
   min-height: 48px;
   padding: 0 18px;
   flex-shrink: 0;
+}
+
+.slug-label-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.slug-action-link {
+  border: none;
+  background: transparent;
+  padding: 0;
+  color: var(--p-accent);
+  font-size: var(--t-label);
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.slug-action-link:hover:not(:disabled) {
+  text-decoration: underline;
+}
+
+.slug-action-link:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.slug-input-group {
+  display: flex;
+  align-items: stretch;
+  border-radius: var(--r-md);
+  border: 1px solid var(--p-line-strong);
+  background: var(--p-card);
+  overflow: hidden;
+  transition: border-color 140ms var(--ease), box-shadow 140ms var(--ease);
+}
+
+.slug-input-group:focus-within {
+  border-color: var(--p-accent);
+  box-shadow: 0 0 0 3px rgba(13, 116, 128, 0.12);
+}
+
+.slug-input-group.is-error {
+  border-color: var(--p-danger);
+  box-shadow: 0 0 0 3px rgba(185, 28, 28, 0.1);
+}
+
+.slug-input-group.is-warn {
+  border-color: #d97706;
+  box-shadow: 0 0 0 3px rgba(217, 119, 6, 0.12);
+}
+
+.slug-input-group.is-ok {
+  border-color: rgba(15, 118, 110, 0.55);
+}
+
+.slug-input-group__prefix {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 12px;
+  background: var(--p-surface);
+  border-right: 1px solid var(--p-line);
+  color: var(--p-muted);
+  font-size: 14px;
+  user-select: none;
+  flex-shrink: 0;
+}
+
+.slug-input-group__input {
+  flex: 1;
+  min-width: 0;
+  min-height: 46px;
+  padding: 10px 14px;
+  border: none;
+  background: transparent;
+  color: var(--p-ink);
+  font-size: 14px;
+}
+
+.slug-input-group__input:focus {
+  outline: none;
+}
+
+.slug-preview-url {
+  font-size: 12px;
+  color: var(--p-muted);
+  word-break: break-all;
+}
+
+.slug-preview-url strong {
+  color: var(--p-ink);
+  font-weight: 500;
+}
+
+.slug-status {
+  font-size: var(--t-label);
+  font-weight: 500;
+}
+
+.slug-status--muted {
+  color: var(--p-muted);
+}
+
+.slug-status--ok {
+  color: var(--p-verified);
+}
+
+.slug-notice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 14px;
+  border-radius: var(--r-md);
+  border: 1px solid var(--p-line);
+  font-size: var(--t-small);
+  line-height: 1.45;
+}
+
+.slug-notice p {
+  margin: 0;
+  flex: 1 1 240px;
+}
+
+.slug-notice__btn {
+  flex-shrink: 0;
+}
+
+.slug-notice--danger {
+  background: var(--p-danger-bg);
+  border-color: var(--p-danger-line);
+  color: var(--p-danger);
+}
+
+.slug-notice--warn {
+  background: #fffbeb;
+  border-color: #fcd34d;
+  color: #92400e;
+}
+
+.slug-notice--info {
+  background: var(--p-accent-soft);
+  border-color: rgba(13, 116, 128, 0.25);
+  color: var(--p-ink);
+}
+
+.slug-history {
+  font-size: 12px;
+  line-height: 1.45;
+  word-break: break-word;
 }
 
 .verify-toggle {

@@ -1,17 +1,23 @@
+<script>
+const PAGE_SESSION_ID = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`
+</script>
+
 <script setup>
 import { ref, computed, watch, defineAsyncComponent } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import {
   useRepository,
   fetchShopsPage,
-  fetchShopById,
+  fetchShopBySlugOrId,
   searchRecordsOnServer
 } from '@/services/repository'
 import { useServerFeed } from '@/composables/useServerFeed'
 import { useSiteSeo } from '@/composables/useSiteSeo'
+import { getShopPublicSegment, normalizeShopSlug } from '@/utils/normalize'
 import CategorySelect from '@/components/CategorySelect.vue'
 
 const ShopDossierCard = defineAsyncComponent(() => import('@/components/ShopDossierCard.vue'))
+const ShopDetailModal = defineAsyncComponent(() => import('@/components/ShopDetailModal.vue'))
 
 const route = useRoute()
 const router = useRouter()
@@ -19,38 +25,101 @@ const { siteMeta } = useRepository()
 const { contactTelegram, applyClientSeo } = useSiteSeo()
 const activeCategory = ref('all')
 
-const sharedId = computed(() => String(route.params.id || route.query.id || '').trim())
+const routeSlug = computed(() =>
+  String(route.params.slug || route.params.id || route.query.id || '').trim()
+)
+
+// Spotlight state (direct visit / F5 reload to /shops/:slug)
+const spotlightParam = ref('')
 const sharedShop = ref(null)
 const sharedLoading = ref(false)
-let sharedReqId = 0
 
-watch(
-  sharedId,
-  async (id) => {
-    const reqId = ++sharedReqId
-    if (!id) {
-      sharedShop.value = null
-      sharedLoading.value = false
-      applyClientSeo({ routeName: 'shops', path: '/shops' })
-      return
+// Modal state (opened by clicking a shop card inside /shops)
+const modalShop = ref(null)
+const modalPushedHistory = ref(false)
+const modalShopCache = new Map()
+let routeReqId = 0
+
+function isCurrentNavShopModal() {
+  return (
+    typeof window !== 'undefined' &&
+    window.history.state?.shopModal === true &&
+    window.history.state?.modalSession === PAGE_SESSION_ID
+  )
+}
+
+function cacheShop(shop) {
+  if (!shop || typeof shop !== 'object') return
+  if (shop.id) modalShopCache.set(String(shop.id), shop)
+  const slug = normalizeShopSlug(shop.slug || '')
+  if (slug) modalShopCache.set(slug, shop)
+  if (Array.isArray(shop.previousSlugs)) {
+    for (const prev of shop.previousSlugs) {
+      const cleanPrev = normalizeShopSlug(prev)
+      if (cleanPrev) modalShopCache.set(cleanPrev, shop)
     }
-    sharedLoading.value = true
-    try {
-      const found = await fetchShopById(id)
-      if (reqId !== sharedReqId) return
-      sharedShop.value = found
-      applyClientSeo({
-        routeName: 'shops',
-        path: route.path,
-        dynamicType: found ? 'shop' : null,
-        dynamicItem: found || null
-      })
-    } finally {
-      if (reqId === sharedReqId) sharedLoading.value = false
+  }
+}
+
+function findShopInMemory(param) {
+  if (!param) return null
+  const normalized = normalizeShopSlug(param)
+  if (modalShopCache.has(param)) return modalShopCache.get(param)
+  if (normalized && modalShopCache.has(normalized)) return modalShopCache.get(normalized)
+
+  if (sharedShop.value) {
+    const seg = getShopPublicSegment(sharedShop.value)
+    if (sharedShop.value.id === param || seg === param || (normalized && seg === normalized)) {
+      return sharedShop.value
     }
-  },
-  { immediate: true }
-)
+  }
+
+  for (const item of visibleShops.value) {
+    const seg = getShopPublicSegment(item)
+    if (item.id === param || seg === param || (normalized && seg === normalized)) {
+      return item
+    }
+  }
+  return null
+}
+
+function openShopModal(shop) {
+  if (!shop) return
+  const segment = getShopPublicSegment(shop)
+  cacheShop(shop)
+
+  // If already viewing this exact shop in Spotlight, expand into modal without duplicating history entry
+  if (segment && segment === routeSlug.value && !isCurrentNavShopModal()) {
+    modalShop.value = shop
+    modalPushedHistory.value = false
+    return
+  }
+
+  modalShop.value = shop
+  modalPushedHistory.value = true
+  if (segment) {
+    router.push({
+      name: 'shops',
+      params: { slug: segment },
+      state: {
+        shopModal: true,
+        modalSession: PAGE_SESSION_ID
+      }
+    })
+  }
+}
+
+function closeShopModal() {
+  if (modalPushedHistory.value && isCurrentNavShopModal()) {
+    router.back()
+    return
+  }
+  modalShop.value = null
+  modalPushedHistory.value = false
+  if (isCurrentNavShopModal()) {
+    router.replace('/shops')
+  }
+}
 
 const dbCategories = computed(() => siteMeta.value.shopCategories || [])
 
@@ -86,8 +155,115 @@ const {
   }
 })
 
+watch(
+  () => route.fullPath,
+  async () => {
+    const reqId = ++routeReqId
+    const param = routeSlug.value
+
+    // Branch A: Modal opened by clicking a shop card inside this page session
+    if (isCurrentNavShopModal() && param) {
+      modalPushedHistory.value = true
+      let found = findShopInMemory(param)
+      if (!found) {
+        const res = await fetchShopBySlugOrId(param)
+        if (reqId !== routeReqId) return
+        found = res.shop
+      }
+      if (found) {
+        cacheShop(found)
+        modalShop.value = found
+        const canonicalSeg = getShopPublicSegment(found)
+        applyClientSeo({
+          routeName: 'shops',
+          path: `/shops/${encodeURIComponent(canonicalSeg)}`,
+          dynamicType: 'shop',
+          dynamicItem: found
+        })
+      } else {
+        modalShop.value = null
+      }
+      return
+    }
+
+    // Branch B: Non-modal route (/shops list or direct visit Spotlight /shops/:slug)
+    modalShop.value = null
+    modalPushedHistory.value = false
+
+    if (!param) {
+      spotlightParam.value = ''
+      sharedShop.value = null
+      sharedLoading.value = false
+      applyClientSeo({ routeName: 'shops', path: '/shops' })
+      return
+    }
+
+    // Reuse already-loaded Spotlight shop if returning from a modal opened on a Spotlight page
+    if (sharedShop.value) {
+      const existingSeg = getShopPublicSegment(sharedShop.value)
+      const normalizedParam = normalizeShopSlug(param)
+      if (
+        sharedShop.value.id === param ||
+        existingSeg === param ||
+        (normalizedParam && existingSeg === normalizedParam)
+      ) {
+        spotlightParam.value = existingSeg || param
+        sharedLoading.value = false
+        applyClientSeo({
+          routeName: 'shops',
+          path: `/shops/${encodeURIComponent(existingSeg || param)}`,
+          dynamicType: 'shop',
+          dynamicItem: sharedShop.value
+        })
+        return
+      }
+    }
+
+    spotlightParam.value = param
+    sharedLoading.value = true
+    try {
+      const { shop: found, matchedBy } = await fetchShopBySlugOrId(param)
+      if (reqId !== routeReqId) return
+      sharedShop.value = found
+
+      if (found) {
+        cacheShop(found)
+        const canonicalSeg = getShopPublicSegment(found)
+        if (
+          canonicalSeg &&
+          canonicalSeg !== param &&
+          (matchedBy === 'redirect' || matchedBy === 'id' || matchedBy === 'slug-normalized')
+        ) {
+          spotlightParam.value = canonicalSeg
+          router.replace({
+            name: 'shops',
+            params: { slug: canonicalSeg },
+            query: route.query
+          })
+        }
+        applyClientSeo({
+          routeName: 'shops',
+          path: `/shops/${encodeURIComponent(canonicalSeg || param)}`,
+          dynamicType: 'shop',
+          dynamicItem: found
+        })
+      } else {
+        applyClientSeo({
+          routeName: 'shops',
+          path: route.path,
+          dynamicType: null,
+          dynamicItem: null
+        })
+      }
+    } finally {
+      if (reqId === routeReqId) sharedLoading.value = false
+    }
+  },
+  { immediate: true }
+)
+
 const feedShops = computed(() => {
-  if (!sharedShop.value?.id) return visibleShops.value
+  if (!spotlightParam.value || !sharedShop.value?.id) return visibleShops.value
   return visibleShops.value.filter((shop) => shop.id !== sharedShop.value.id)
 })
 </script>
@@ -95,8 +271,8 @@ const feedShops = computed(() => {
 <template>
   <section class="section page-section">
     <div class="wrap">
-      <!-- Shared Shop Spotlight (when opened via /shops/:id) -->
-      <div v-if="sharedId" class="shared-spotlight">
+      <!-- Shared Shop Spotlight (when opened directly via /shops/:slug) -->
+      <div v-if="spotlightParam" class="shared-spotlight">
         <div class="shared-spotlight__bar">
           <span class="stamp stamp--verified">Danh thiếp Shop được chia sẻ</span>
           <button
@@ -115,7 +291,7 @@ const feedShops = computed(() => {
         </div>
 
         <div v-else-if="sharedShop" class="shared-spotlight__card">
-          <ShopDossierCard :shop="sharedShop" />
+          <ShopDossierCard :shop="sharedShop" external-modal @open-modal="openShopModal" />
         </div>
 
         <div v-else class="card status-box">
@@ -127,7 +303,7 @@ const feedShops = computed(() => {
       <div class="page-head">
         <div class="page-head__copy">
           <span class="label">Danh bạ Shop uy tín tại Philippines</span>
-          <h1>{{ sharedShop ? 'Các Shop uy tín khác tại Philippines' : 'Shop uy tín đã xác minh tại Philippines' }}</h1>
+          <h1>{{ spotlightParam && sharedShop ? 'Các Shop uy tín khác tại Philippines' : 'Shop uy tín đã xác minh tại Philippines' }}</h1>
           <p class="muted measure">
             Danh sách các Shop Việt hoạt động tại Philippines (đổi tiền Peso - VND, đồ ăn &amp; tạp hóa Việt, đặt vé, thuê Condo, trung gian giao dịch...) đã được xác minh kênh liên hệ chính thức và tài khoản nhận tiền chính chủ.
           </p>
@@ -145,7 +321,7 @@ const feedShops = computed(() => {
               d="M11.944 0A12 12 0 0 0 0 12a12 12 0 0 0 12 12 12 12 0 0 0 12-12A12 12 0 0 0 12 0a12 12 0 0 0-.056 0zm4.962 7.224c.1-.002.321.023.465.14a.506.506 0 0 1 .171.325c.016.093.036.306.02.472-.18 1.898-.962 6.502-1.36 8.627-.168.9-.499 1.201-.82 1.23-.696.065-1.225-.46-1.9-.902-1.056-.693-1.653-1.124-2.678-1.8-1.185-.78-.417-1.21.258-1.91.177-.184 3.247-2.977 3.307-3.23.007-.032.014-.15-.056-.212s-.174-.041-.249-.024c-.106.024-1.793 1.14-5.061 3.345-.48.33-.913.49-1.302.48-.428-.008-1.252-.241-1.865-.44-.752-.245-1.349-.374-1.297-.789.027-.216.325-.437.893-.663 3.498-1.524 5.83-2.529 6.998-3.014 3.332-1.386 4.025-1.627 4.476-1.635z"
             />
           </svg>
-          <span>Liên hệ xác minh: <strong class="mono">{{ contactTelegram.displayHandle }}</strong></span>
+          <span>Liên hệ đưa shop lên web: <strong class="mono">{{ contactTelegram.displayHandle }}</strong></span>
         </a>
       </div>
 
@@ -189,7 +365,13 @@ const feedShops = computed(() => {
 
       <template v-else-if="feedShops.length > 0">
         <div class="cards-grid">
-          <ShopDossierCard v-for="shop in feedShops" :key="shop.id" :shop="shop" />
+          <ShopDossierCard
+            v-for="shop in feedShops"
+            :key="shop.id"
+            :shop="shop"
+            external-modal
+            @open-modal="openShopModal"
+          />
         </div>
 
         <div v-if="hasMore" ref="sentinelRef" class="lazy-more">
@@ -208,11 +390,13 @@ const feedShops = computed(() => {
         Đang tìm kiếm thêm trên hệ thống...
       </div>
 
-      <div v-else-if="!sharedShop" class="card status-box">
+      <div v-else-if="!spotlightParam || !sharedShop" class="card status-box">
         <h3>Không có hồ sơ shop nào phù hợp với bộ lọc hiện tại.</h3>
         <p class="muted">Thử xóa từ khóa tìm kiếm hoặc chuyển sang lĩnh vực khác.</p>
       </div>
     </div>
+
+    <ShopDetailModal :shop="modalShop" @close="closeShopModal" />
   </section>
 </template>
 

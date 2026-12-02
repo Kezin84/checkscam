@@ -14,6 +14,7 @@ import {
   deleteApprovedReport,
   saveTrustedShop,
   deleteTrustedShop,
+  backfillMissingShopSlugs,
   normalizeReportIncidents
 } from '@/services/repository'
 import {
@@ -21,7 +22,8 @@ import {
   formatCurrencyVi,
   platformLabel,
   resolveSocialId,
-  resolveSocialUrl
+  resolveSocialUrl,
+  getShopPublicSegment
 } from '@/utils/normalize'
 import { optimizeCloudinaryUrl } from '@/services/cloudinary'
 import { useServerFeed } from '@/composables/useServerFeed'
@@ -45,6 +47,7 @@ const { siteMeta, pendingReports, pendingLoading } = useRepository()
 
 const activeTab = ref('pending') // 'pending' | 'reports' | 'shops' | 'seo' | 'rules'
 const actionBusy = ref(false)
+const backfillingSlugs = ref(false)
 const feedbackMsg = ref('')
 const feedbackType = ref('ok')
 
@@ -236,6 +239,23 @@ async function handleDeleteShop(shop) {
   }
 }
 
+async function handleBackfillShopSlugs() {
+  backfillingSlugs.value = true
+  try {
+    const res = await backfillMissingShopSlugs()
+    reloadAdminShops()
+    if (res.updatedCount > 0) {
+      notify(`Đã tạo & đồng bộ slug cho ${res.updatedCount}/${res.totalShops} shop cũ thành công.`)
+    } else {
+      notify(`Tất cả ${res.totalShops} shop đều đã có slug chuẩn và đã đồng bộ.`)
+    }
+  } catch (err) {
+    notify(err?.message || 'Không thể đồng bộ slug cho shop cũ.', 'error')
+  } finally {
+    backfillingSlugs.value = false
+  }
+}
+
 const securityRulesJson = computed(() => {
   const email = currentUser.value?.email || ''
   const isAdm = `auth != null && auth.token.email_verified === true && auth.token.email === '${email}'`
@@ -245,6 +265,20 @@ const securityRulesJson = computed(() => {
       ".read": "(${isAdm}) || (query.orderByKey && query.limitToLast <= 20)",
       ".write": "${isAdm}",
       "$shopId": {
+        ".read": true
+      }
+    },
+    "shop_slugs": {
+      ".read": "${isAdm}",
+      ".write": "${isAdm}",
+      "$slug": {
+        ".read": true
+      }
+    },
+    "shop_slug_redirects": {
+      ".read": "${isAdm}",
+      ".write": "${isAdm}",
+      "$oldSlug": {
         ".read": true
       }
     },
@@ -717,13 +751,24 @@ const securityRulesJson = computed(() => {
                 placeholder="Tìm theo tên shop, chủ tài khoản hoặc STK..."
                 @keydown.enter.prevent="triggerShopSearchNow"
               />
-              <button
-                type="button"
-                class="btn btn--primary"
-                @click="editingItem = null; editingMode = 'new-shop'"
-              >
-                + Thêm Shop đã xác minh
-              </button>
+              <div class="btn-row">
+                <button
+                  type="button"
+                  class="btn btn--secondary"
+                  :disabled="backfillingSlugs || actionBusy"
+                  title="Tự động tạo đường dẫn slug duy nhất cho các shop cũ chưa có slug"
+                  @click="handleBackfillShopSlugs"
+                >
+                  {{ backfillingSlugs ? 'Đang tạo slug...' : 'Đồng bộ slug shop cũ' }}
+                </button>
+                <button
+                  type="button"
+                  class="btn btn--primary"
+                  @click="editingItem = null; editingMode = 'new-shop'"
+                >
+                  + Thêm Shop đã xác minh
+                </button>
+              </div>
             </div>
 
             <div v-if="adminShopsLoading" class="card admin-empty">
@@ -742,9 +787,18 @@ const securityRulesJson = computed(() => {
                       <strong>{{ shop.shopName }}</strong>
                       <span v-if="shop.verified !== false" class="stamp stamp--verified">Đã xác minh</span>
                       <span v-else class="stamp">Chưa xác minh</span>
+                      <span v-if="!shop.slug" class="stamp stamp--warn">Chưa có slug</span>
                     </div>
                     <span class="mono admin-row__meta">
-                      Chủ shop: {{ shop.ownerName || '—' }}
+                      <a
+                        :href="`/shops/${encodeURIComponent(getShopPublicSegment(shop))}`"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        class="link"
+                      >
+                        /shops/{{ getShopPublicSegment(shop) }}
+                      </a>
+                      · Chủ shop: {{ shop.ownerName || '—' }}
                       <template v-if="shop.address"> · {{ shop.address }}</template>
                       · STK: {{ shop.bankAccounts?.[0]?.accountNumber || '—' }}
                       · {{ shop.category }}
