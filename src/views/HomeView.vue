@@ -260,8 +260,28 @@ const {
           </a>
         </div>
 
-        <div class="search-bar__hints enter-rise-3">
-          <span>Hỗ trợ đối chiếu Shop Việt tại Philippines (đổi Peso - VND, đồ Việt, vé máy bay, trung gian...) · Tự động lọc UID Facebook và chuẩn hóa đầu số +84 / +63.</span>
+        <div class="hero-shops-cta-wrap enter-rise-3">
+          <RouterLink to="/shops" class="btn hero-shops-cta">
+            <svg viewBox="0 0 20 20" width="18" height="18" fill="none" aria-hidden="true">
+              <path
+                d="M10 2.2L16.2 4.6V9.7C16.2 13.7 13.5 16.5 10 17.8C6.5 16.5 3.8 13.7 3.8 9.7V4.6L10 2.2Z"
+                stroke="currentColor"
+                stroke-width="1.65"
+                stroke-linejoin="round"
+              />
+              <path
+                d="M7.2 10.1L9.2 12.1L13.1 8"
+                stroke="currentColor"
+                stroke-width="1.7"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              />
+            </svg>
+            <span>Xem Shop uy tín tại Phil</span>
+            <svg class="m-arrow" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <path d="M3 8H13M9 4L13 8L9 12" stroke="currentColor" stroke-width="1.6" stroke-linecap="square" />
+            </svg>
+          </RouterLink>
         </div>
       </div>
     </section>
@@ -586,12 +606,29 @@ const {
   border-radius: 999px;
 }
 
-.search-bar__hints {
-  font-size: var(--t-label);
-  color: var(--p-muted);
-  text-align: center;
-  max-width: 60ch;
-  margin-top: calc(10px - var(--s-5));
+.hero-shops-cta-wrap {
+  width: min(100%, 760px);
+  display: flex;
+  justify-content: center;
+  margin-top: calc(12px - var(--s-5));
+}
+
+.hero-shops-cta {
+  border-radius: 999px;
+  padding: 0 22px;
+  background: var(--p-verified-bg);
+  border-color: var(--p-verified-line);
+  color: var(--p-verified);
+  font-weight: 600;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .hero-shops-cta:hover {
+    background: var(--p-verified);
+    border-color: var(--p-verified);
+    color: #ffffff;
+    box-shadow: 0 8px 20px rgba(8, 101, 82, 0.2);
+  }
 }
 
 /* Search Verdict Section */
@@ -753,6 +790,9 @@ const {
     max-width: 100%;
     overflow: hidden;
     text-overflow: ellipsis;
+  }
+  .hero-shops-cta {
+    width: 100%;
   }
 }
 </style>

@@ -563,6 +563,7 @@ export function matchPathnameToRouteKey(pathname = '/') {
     return { routeKey: 'alerts', dynamicType: 'alert', dynamicId: id }
   }
   if (clean === '/report') return { routeKey: 'report', dynamicType: null, dynamicId: '' }
+  if (clean === '/register-shop') return { routeKey: 'register-shop', dynamicType: null, dynamicId: '' }
   if (clean === '/admin' || clean.startsWith('/admin/')) {
     return { routeKey: 'admin', dynamicType: null, dynamicId: '' }
   }
@@ -595,6 +596,25 @@ export function resolveRouteSeo(
       robots: 'noindex, nofollow',
       canonical: `${base}/admin`,
       isAdmin: true
+    }
+  }
+
+  if (routeName === 'register-shop' || normalizedPath === '/register-shop') {
+    const title = `Đăng ký Shop uy tín lên web — ${settings.siteName}`
+    const description = `Gửi hồ sơ đăng ký Shop Việt tại Philippines kèm STK ngân hàng chính chủ và kênh liên hệ để được xác minh hiển thị trên ${settings.siteName}.`
+    return {
+      routeKey: 'register-shop',
+      siteName: settings.siteName,
+      title,
+      description,
+      ogTitle: title,
+      ogDescription: description,
+      ogImage: buildOgImageUrl(settings.ogImageUrl, base),
+      ogType: 'website',
+      keywords: settings.routes.shops?.keywords || '',
+      robots: 'index, follow',
+      canonical: `${base}/register-shop`,
+      isAdmin: false
     }
   }
 

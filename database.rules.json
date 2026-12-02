@@ -44,6 +44,13 @@
         ".validate": "newData.hasChildren(['subjectName', 'scamType', 'createdAt']) || !newData.exists()"
       }
     },
+    "pending_shops": {
+      ".read": "auth != null && auth.token.email_verified === true && auth.token.email === 'quangdang080420022@gmail.com'",
+      "$submissionId": {
+        ".write": "!data.exists() || (auth != null && auth.token.email_verified === true && auth.token.email === 'quangdang080420022@gmail.com')",
+        ".validate": "newData.hasChildren(['shopName', 'category', 'createdAt']) || !newData.exists()"
+      }
+    },
     "reporter_archive": {
       ".read": "auth != null && auth.token.email_verified === true && auth.token.email === 'quangdang080420022@gmail.com'",
       ".write": "auth != null && auth.token.email_verified === true && auth.token.email === 'quangdang080420022@gmail.com'"

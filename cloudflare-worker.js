@@ -762,6 +762,216 @@ async function handleNotifyReport(request, env, url) {
   }
 }
 
+function formatShopTelegramMessage({ submissionId, orderCode, shop, adminUrl, clientMeta }) {
+  const lines = ['🏪 <b>ĐƠN ĐĂNG KÝ SHOP UY TÍN MỚI</b>']
+  const displayCode = String(orderCode || shop.orderCode || submissionId || '').trim()
+  const shopName = String(shop.shopName || '').trim()
+
+  if (displayCode) {
+    lines.push(`🆔 <b>Mã đơn:</b> <code>${escapeHtml(displayCode)}</code>`)
+  }
+  if (shopName) {
+    lines.push(`🏬 <b>Tên Shop:</b> ${escapeHtml(shopName)}`)
+  }
+  if (displayCode && shopName) {
+    lines.push(`💬 <b>Cú pháp duyệt nhanh:</b> <code>${escapeHtml(`Duyệt đơn: ${displayCode}-${shopName}`)}</code>`)
+  }
+  if (shop.category) {
+    lines.push(`📂 <b>Lĩnh vực:</b> ${escapeHtml(shop.category)}`)
+  }
+  if (shop.ownerName) {
+    lines.push(`👤 <b>Chủ sở hữu:</b> ${escapeHtml(shop.ownerName)}`)
+  }
+  if (shop.address) {
+    lines.push(`📍 <b>Địa chỉ:</b> ${escapeHtml(shop.address)}`)
+  }
+  if (Array.isArray(shop.badges) && shop.badges.length > 0) {
+    lines.push(`🏷 <b>Badge:</b> ${escapeHtml(shop.badges.slice(0, 8).join(', '))}`)
+  }
+
+  const banks = Array.isArray(shop.bankAccounts) ? shop.bankAccounts : []
+  if (banks.length > 0) {
+    lines.push('')
+    lines.push('🏦 <b>Tài khoản ngân hàng chính chủ:</b>')
+    for (const b of banks.slice(0, 6)) {
+      const bankLabel = b.bankName || b.bankCode || 'Ngân hàng'
+      const acc = b.accountNumber || '—'
+      const holder = b.accountHolder ? ` (${b.accountHolder})` : ''
+      lines.push(`• ${escapeHtml(bankLabel)}: <code>${escapeHtml(acc)}</code>${escapeHtml(holder)}`)
+    }
+  }
+
+  const socials = Array.isArray(shop.socials) ? shop.socials : []
+  if (socials.length > 0) {
+    lines.push('')
+    lines.push('📱 <b>Kênh MXH chính thức:</b>')
+    for (const s of socials.slice(0, 6)) {
+      const parts = [s.accountName, s.usernameOrPhone, s.url].filter(Boolean)
+      if (parts.length > 0) {
+        lines.push(`• <b>${escapeHtml(s.platform || 'MXH')}:</b> ${escapeHtml(parts.join(' · '))}`)
+      }
+    }
+  }
+
+  if (shop.description) {
+    lines.push('')
+    lines.push(`📝 <b>Mô tả:</b> ${escapeHtml(truncateText(shop.description, 500))}`)
+  }
+
+  const mediaLinks = []
+  if (shop.avatar && /^https?:\/\//i.test(shop.avatar)) {
+    mediaLinks.push(`<a href="${escapeAttr(shop.avatar)}">Avatar</a>`)
+  }
+  if (shop.coverImage && /^https?:\/\//i.test(shop.coverImage)) {
+    mediaLinks.push(`<a href="${escapeAttr(shop.coverImage)}">Ảnh bìa</a>`)
+  }
+  const gallery = Array.isArray(shop.galleryImages) ? shop.galleryImages.filter((u) => /^https?:\/\//i.test(u)) : []
+  gallery.slice(0, 6).forEach((url, idx) => {
+    mediaLinks.push(`<a href="${escapeAttr(url)}">Menu ${idx + 1}</a>`)
+  })
+  if (mediaLinks.length > 0) {
+    lines.push('')
+    lines.push(`🖼 <b>Hình ảnh (${mediaLinks.length}):</b> ${mediaLinks.join(' | ')}`)
+  }
+
+  if (shop.submitterName || shop.submitterContact) {
+    const contactParts = [shop.submitterName, shop.submitterContact].filter(Boolean)
+    lines.push('')
+    lines.push(`🙋 <b>Liên hệ duyệt đơn:</b> ${escapeHtml(contactParts.join(' · '))}`)
+  }
+
+  const submitterIp = String(clientMeta?.ip || shop.submitterIp || '').trim()
+  const submitterLocation = String(clientMeta?.location || shop.submitterLocation || '').trim()
+  const submitterDevice = String(clientMeta?.device || shop.submitterDevice || '').trim()
+  if (submitterIp || submitterLocation || submitterDevice) {
+    if (!shop.submitterName && !shop.submitterContact) lines.push('')
+    if (submitterIp) lines.push(`🌐 <b>IP đăng ký:</b> <code>${escapeHtml(submitterIp)}</code>`)
+    if (submitterLocation) lines.push(`🌍 <b>Vị trí:</b> ${escapeHtml(submitterLocation)}`)
+    if (submitterDevice) lines.push(`📱 <b>Thiết bị:</b> ${escapeHtml(submitterDevice)}`)
+  }
+
+  if (adminUrl) {
+    lines.push('')
+    lines.push(`🔗 <a href="${escapeAttr(adminUrl)}">Mở trang Admin duyệt Shop</a>`)
+  }
+
+  const fullText = lines.join('\n')
+  return fullText.length > 4000 ? `${fullText.slice(0, 3990)}…` : fullText
+}
+
+async function handleNotifyShop(request, env, url) {
+  const botToken = String(env?.TELEGRAM_SHOP_BOT_TOKEN || env?.TELEGRAM_BOT_TOKEN || '').trim()
+  const chatId = String(env?.TELEGRAM_SHOP_CHAT_ID || env?.TELEGRAM_CHAT_ID || '').trim()
+
+  if (request.method === 'GET') {
+    return jsonResponse({
+      ok: true,
+      endpoint: 'notify-shop',
+      runtime: 'cloudflare-workers',
+      hasBotToken: Boolean(botToken),
+      hasChatId: Boolean(chatId)
+    })
+  }
+
+  if (request.method !== 'POST') {
+    return jsonResponse({ ok: false, error: 'Method Not Allowed' }, 405, {
+      Allow: 'GET, POST'
+    })
+  }
+
+  if (!botToken || !chatId) {
+    return jsonResponse(
+      {
+        ok: false,
+        error: 'Server missing TELEGRAM_BOT_TOKEN or TELEGRAM_CHAT_ID'
+      },
+      500
+    )
+  }
+
+  let body
+  try {
+    body = await request.json()
+  } catch {
+    return jsonResponse({ ok: false, error: 'Invalid JSON body' }, 400)
+  }
+
+  const submissionId = String(body?.submissionId || '').trim()
+  const orderCode = String(body?.orderCode || '').trim()
+  const shop = body?.shop
+  if (!shop || typeof shop !== 'object') {
+    return jsonResponse({ ok: false, error: 'Missing shop payload' }, 400)
+  }
+
+  const hasContent =
+    Boolean(shop.shopName) ||
+    (Array.isArray(shop.bankAccounts) && shop.bankAccounts.length > 0) ||
+    (Array.isArray(shop.socials) && shop.socials.length > 0)
+  if (!hasContent) {
+    return jsonResponse({ ok: false, error: 'Empty shop payload' }, 400)
+  }
+
+  const clientMeta = {
+    ip: extractClientIp(request),
+    location: formatLocationFromCf(request.cf),
+    device: parseDeviceSummary(request.headers.get('User-Agent') || '')
+  }
+
+  const text = formatShopTelegramMessage({
+    submissionId,
+    orderCode,
+    shop,
+    adminUrl: `${url.origin}/admin?tab=pending-shops`,
+    clientMeta
+  })
+
+  const shopThreadId = parseTelegramThreadId(
+    env?.TELEGRAM_SHOP_THREAD_ID || env?.TELEGRAM_REPORT_THREAD_ID
+  )
+
+  try {
+    const tgPayload = {
+      chat_id: chatId,
+      text,
+      parse_mode: 'HTML',
+      disable_web_page_preview: true
+    }
+    if (shopThreadId) {
+      tgPayload.message_thread_id = shopThreadId
+    }
+
+    const tgRes = await fetch(`https://api.telegram.org/bot${botToken}/sendMessage`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(tgPayload)
+    })
+
+    const tgJson = await tgRes.json().catch(() => ({}))
+    if (!tgRes.ok || !tgJson?.ok) {
+      return jsonResponse(
+        {
+          ok: false,
+          error: tgJson?.description || `Telegram API returned ${tgRes.status}`
+        },
+        502
+      )
+    }
+
+    return jsonResponse({
+      ok: true,
+      messageId: tgJson.result?.message_id || null
+    })
+  } catch (err) {
+    return jsonResponse(
+      {
+        ok: false,
+        error: err?.message || 'Failed to reach Telegram API'
+      },
+      502
+    )
+  }
+}
+
 function parseTelegramThreadId(raw) {
   const num = Number(String(raw ?? '').trim())
   if (!Number.isInteger(num) || num <= 0) return null
@@ -1063,6 +1273,10 @@ export default {
 
     if (pathname === '/api/notify-report' || pathname === '/api/notify-report/') {
       return handleNotifyReport(request, env, url)
+    }
+
+    if (pathname === '/api/notify-shop' || pathname === '/api/notify-shop/') {
+      return handleNotifyShop(request, env, url)
     }
 
     if (pathname === '/api/notify-search' || pathname === '/api/notify-search/') {

@@ -28,6 +28,12 @@ const routes = [
     meta: { title: 'Gửi hồ sơ tố cáo lừa đảo — CHECK LỪA ĐẢO' }
   },
   {
+    path: '/register-shop',
+    name: 'register-shop',
+    component: () => import('@/views/SubmitShopView.vue'),
+    meta: { title: 'Đăng ký Shop uy tín lên web — CHECK LỪA ĐẢO' }
+  },
+  {
     path: '/admin',
     name: 'admin',
     component: () => import('@/views/AdminView.vue'),

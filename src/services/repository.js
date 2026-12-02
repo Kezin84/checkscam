@@ -54,9 +54,12 @@ const seoSettings = vueRef(readHydratedSeoState())
 const seoLoaded = vueRef(false)
 const metaLoading = vueRef(true)
 
-// Admin pending submissions queue (small unreviewed queue, admin-only)
+// Admin pending submissions queues (small unreviewed queues, admin-only)
 const pendingReports = vueRef([])
 const pendingLoading = vueRef(false)
+const pendingShops = vueRef([])
+const pendingShopsLoading = vueRef(false)
+const pendingShopsError = vueRef('')
 export const feedCacheVersion = vueRef(0)
 
 function bumpFeedCache() {
@@ -65,6 +68,7 @@ function bumpFeedCache() {
 
 let metaSubscribed = false
 let pendingUnsubscribe = null
+let pendingShopsUnsubscribe = null
 
 function snapshotToList(snap) {
   const val = snap.val()
@@ -576,6 +580,31 @@ export function unsubscribePendingReports() {
   }
 }
 
+export function subscribePendingShops() {
+  if (pendingShopsUnsubscribe) return
+  pendingShopsLoading.value = true
+  pendingShopsError.value = ''
+  pendingShopsUnsubscribe = onValue(
+    dbRef(db, 'pending_shops'),
+    (snap) => {
+      pendingShops.value = snapshotToList(snap)
+      pendingShopsLoading.value = false
+      pendingShopsError.value = ''
+    },
+    (err) => {
+      pendingShopsLoading.value = false
+      pendingShopsError.value = err?.code || err?.message || 'PERMISSION_DENIED'
+    }
+  )
+}
+
+export function unsubscribePendingShops() {
+  if (typeof pendingShopsUnsubscribe === 'function') {
+    pendingShopsUnsubscribe()
+    pendingShopsUnsubscribe = null
+  }
+}
+
 function sanitizeBankAccounts(bankAccounts = []) {
   return (Array.isArray(bankAccounts) ? bankAccounts : [])
     .map((b) => ({
@@ -801,6 +830,37 @@ async function notifyTelegramPendingReport(reportId, report) {
   }
 }
 
+async function notifyTelegramPendingShop(submissionId, orderCode, shop) {
+  try {
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(), 8000)
+    const res = await fetch('/api/notify-shop', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ submissionId, orderCode, shop }),
+      signal: controller.signal
+    })
+    clearTimeout(timer)
+
+    const contentType = res.headers.get('content-type') || ''
+    if (!contentType.includes('application/json')) {
+      console.warn('[Telegram Notify Shop] /api/notify-shop returned non-JSON:', res.status, contentType)
+      return
+    }
+    const data = await res.json()
+    if (!res.ok || !data?.ok) {
+      console.warn('[Telegram Notify Shop] Failed:', res.status, data?.error || data)
+    }
+  } catch (err) {
+    console.warn('[Telegram Notify Shop] Request error:', err?.message || err)
+  }
+}
+
+function generateShopOrderCode() {
+  const digits = Math.floor(1000 + Math.random() * 9000)
+  return `SP${digits}`
+}
+
 async function fetchClientNetworkMeta() {
   try {
     const controller = new AbortController()
@@ -840,6 +900,34 @@ export async function submitUserPendingReport(raw) {
   await set(newNode, pendingPayload)
   await notifyTelegramPendingReport(newNode.key, pendingPayload)
   return newNode.key
+}
+
+// Public shop registration -> goes into pending_shops (hidden until admin approves)
+export async function submitUserPendingShop(raw) {
+  const basePayload = prepareTrustedShopPayload(raw, null, { slug: '' })
+  const clientMeta = await fetchClientNetworkMeta()
+  const orderCode = generateShopOrderCode()
+  const pendingPayload = {
+    ...basePayload,
+    slug: '',
+    previousSlugs: [],
+    badges: [],
+    verified: true,
+    orderCode,
+    submitterName: String(raw.submitterName || raw.ownerName || '').trim(),
+    submitterContact: String(raw.submitterContact || '').trim(),
+    submitterIp: clientMeta.ip || '',
+    submitterLocation: clientMeta.location || '',
+    submitterDevice: clientMeta.device || ''
+  }
+  const newNode = push(dbRef(db, 'pending_shops'))
+  await set(newNode, pendingPayload)
+  await notifyTelegramPendingShop(newNode.key, orderCode, pendingPayload)
+  return {
+    id: newNode.key,
+    orderCode,
+    shopName: pendingPayload.shopName
+  }
 }
 
 async function adjustSiteMetaForReport(delta) {
@@ -1020,6 +1108,54 @@ export async function approvePendingReport(pendingId, editedData) {
 
 export async function rejectPendingReport(pendingId) {
   await remove(dbRef(db, `pending_reports/${pendingId}`))
+}
+
+export async function approvePendingShop(pendingId, editedData) {
+  let desiredSlug = normalizeShopSlug(editedData?.slug || editedData?.shopName || '')
+  if (!desiredSlug || !isValidShopSlug(desiredSlug)) {
+    desiredSlug = await suggestAvailableShopSlug(editedData?.shopName || 'shop-uy-tin')
+  } else {
+    const check = await checkShopSlugAvailability(desiredSlug, null)
+    if (!check.valid || !check.available) {
+      desiredSlug = await suggestAvailableShopSlug(desiredSlug)
+    }
+  }
+
+  const approvedId = await saveTrustedShop(
+    {
+      ...editedData,
+      slug: desiredSlug
+    },
+    null
+  )
+
+  const cleanupUpdates = {
+    [`pending_shops/${pendingId}`]: null
+  }
+  if (
+    editedData?.submitterName ||
+    editedData?.submitterContact ||
+    editedData?.submitterIp ||
+    editedData?.submitterLocation ||
+    editedData?.submitterDevice
+  ) {
+    cleanupUpdates[`reporter_archive/shop_${approvedId}`] = {
+      orderCode: String(editedData?.orderCode || '').trim(),
+      shopName: String(editedData?.shopName || '').trim(),
+      submitterName: String(editedData?.submitterName || '').trim(),
+      submitterContact: String(editedData?.submitterContact || '').trim(),
+      submitterIp: String(editedData?.submitterIp || '').trim(),
+      submitterLocation: String(editedData?.submitterLocation || '').trim(),
+      submitterDevice: String(editedData?.submitterDevice || '').trim(),
+      approvedAt: Date.now()
+    }
+  }
+  await update(dbRef(db), cleanupUpdates)
+  return { id: approvedId, slug: desiredSlug }
+}
+
+export async function rejectPendingShop(pendingId) {
+  await remove(dbRef(db, `pending_shops/${pendingId}`))
 }
 
 // Admin CRUD for scam_reports (atomic index + sitemap sync)
@@ -1330,6 +1466,9 @@ export function useRepository() {
     seoLoaded,
     metaLoading,
     pendingReports,
-    pendingLoading
+    pendingLoading,
+    pendingShops,
+    pendingShopsLoading,
+    pendingShopsError
   }
 }

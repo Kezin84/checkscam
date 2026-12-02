@@ -1,5 +1,6 @@
 <script setup>
 import { ref, computed, watch, onBeforeUnmount } from 'vue'
+import { useRoute } from 'vue-router'
 import { useAuth } from '@/services/firebase'
 import {
   useRepository,
@@ -8,8 +9,12 @@ import {
   searchRecordsOnServer,
   subscribePendingReports,
   unsubscribePendingReports,
+  subscribePendingShops,
+  unsubscribePendingShops,
   approvePendingReport,
   rejectPendingReport,
+  approvePendingShop,
+  rejectPendingShop,
   saveApprovedReport,
   deleteApprovedReport,
   saveTrustedShop,
@@ -43,16 +48,38 @@ const {
   logout
 } = useAuth()
 
-const { siteMeta, pendingReports, pendingLoading } = useRepository()
+const route = useRoute()
+const {
+  siteMeta,
+  pendingReports,
+  pendingLoading,
+  pendingShops,
+  pendingShopsLoading,
+  pendingShopsError
+} = useRepository()
 
-const activeTab = ref('pending') // 'pending' | 'reports' | 'shops' | 'seo' | 'rules'
+const VALID_ADMIN_TABS = new Set(['pending', 'pending-shops', 'reports', 'shops', 'seo', 'rules'])
+const initialTab = VALID_ADMIN_TABS.has(String(route.query.tab || ''))
+  ? String(route.query.tab)
+  : 'pending'
+const activeTab = ref(initialTab)
 const actionBusy = ref(false)
 const backfillingSlugs = ref(false)
 const feedbackMsg = ref('')
 const feedbackType = ref('ok')
 
+watch(
+  () => route.query.tab,
+  (tab) => {
+    const clean = String(tab || '')
+    if (VALID_ADMIN_TABS.has(clean)) {
+      activeTab.value = clean
+    }
+  }
+)
+
 // Editor state
-const editingMode = ref('') // '' | 'approve-edit' | 'new-report' | 'edit-report' | 'new-shop' | 'edit-shop'
+const editingMode = ref('') // '' | 'approve-edit' | 'approve-shop' | 'new-report' | 'edit-report' | 'new-shop' | 'edit-shop'
 const editingItem = ref(null)
 
 // Paginated + server-searched Admin feeds
@@ -101,8 +128,10 @@ watch(
   (ok) => {
     if (ok) {
       subscribePendingReports()
+      subscribePendingShops()
     } else {
       unsubscribePendingReports()
+      unsubscribePendingShops()
     }
   },
   { immediate: true }
@@ -110,6 +139,7 @@ watch(
 
 onBeforeUnmount(() => {
   unsubscribePendingReports()
+  unsubscribePendingShops()
 })
 
 function notify(msg, type = 'ok') {
@@ -205,11 +235,70 @@ async function handleDeleteApprovedReport(item) {
   }
 }
 
-// Form submission handler for trusted shops
+// Pending shop registration actions
+function collectPendingShopMedia(shop) {
+  const out = []
+  if (shop?.avatar) out.push(shop.avatar)
+  if (shop?.coverImage) out.push(shop.coverImage)
+  if (Array.isArray(shop?.galleryImages)) {
+    for (const img of shop.galleryImages) {
+      if (img) out.push(img)
+    }
+  }
+  return out
+}
+
+async function handleQuickApproveShop(item) {
+  actionBusy.value = true
+  try {
+    const res = await approvePendingShop(item.id, item)
+    reloadAdminShops()
+    notify(`Đã duyệt và công khai shop "${item.shopName}" (/shops/${res.slug}).`)
+  } catch (err) {
+    notify(err?.message || 'Lỗi khi duyệt đơn đăng ký shop.', 'error')
+  } finally {
+    actionBusy.value = false
+  }
+}
+
+async function handleRejectPendingShop(item) {
+  const codeLabel = item.orderCode ? ` (${item.orderCode})` : ''
+  if (!window.confirm(`Xác nhận từ chối và xóa đơn đăng ký shop "${item.shopName}"${codeLabel}?`)) {
+    return
+  }
+  actionBusy.value = true
+  try {
+    await rejectPendingShop(item.id)
+    notify('Đã xóa đơn đăng ký shop khỏi danh sách chờ duyệt.')
+  } catch (err) {
+    notify(err?.message || 'Không thể xóa đơn đăng ký shop.', 'error')
+  } finally {
+    actionBusy.value = false
+  }
+}
+
+function startEditBeforeApproveShop(item) {
+  editingItem.value = item
+  editingMode.value = 'approve-shop'
+  window.scrollTo({ top: 0, behavior: 'smooth' })
+}
+
+// Form submission handler for trusted shops (approve-shop, new-shop, edit-shop)
 async function handleSaveShopForm(payload) {
   actionBusy.value = true
   try {
-    if (editingMode.value === 'edit-shop' && editingItem.value?.id) {
+    if (editingMode.value === 'approve-shop' && editingItem.value?.id) {
+      const res = await approvePendingShop(editingItem.value.id, {
+        ...payload,
+        orderCode: payload.orderCode || editingItem.value.orderCode || '',
+        submitterName: payload.submitterName || editingItem.value.submitterName || '',
+        submitterContact: payload.submitterContact || editingItem.value.submitterContact || '',
+        submitterIp: payload.submitterIp || editingItem.value.submitterIp || '',
+        submitterLocation: payload.submitterLocation || editingItem.value.submitterLocation || '',
+        submitterDevice: payload.submitterDevice || editingItem.value.submitterDevice || ''
+      })
+      notify(`Đã cập nhật và duyệt công khai shop "${payload.shopName}" (/shops/${res.slug}).`)
+    } else if (editingMode.value === 'edit-shop' && editingItem.value?.id) {
       await saveTrustedShop(payload, editingItem.value.id)
       notify(`Đã cập nhật thông tin shop "${payload.shopName}".`)
     } else {
@@ -305,6 +394,13 @@ const securityRulesJson = computed(() => {
         ".validate": "newData.hasChildren(['subjectName', 'scamType', 'createdAt']) || !newData.exists()"
       }
     },
+    "pending_shops": {
+      ".read": "${isAdm}",
+      "$submissionId": {
+        ".write": "!data.exists() || (${isAdm})",
+        ".validate": "newData.hasChildren(['shopName', 'category', 'createdAt']) || !newData.exists()"
+      }
+    },
     "reporter_archive": {
       ".read": "${isAdm}",
       ".write": "${isAdm}"
@@ -395,7 +491,8 @@ const securityRulesJson = computed(() => {
         <div v-if="editingMode" class="admin-editor">
           <div class="admin-editor__bar">
             <h2>
-              <template v-if="editingMode === 'approve-edit'">Kiểm tra & chỉnh sửa trước khi duyệt công khai</template>
+              <template v-if="editingMode === 'approve-edit'">Kiểm tra &amp; chỉnh sửa trước khi duyệt công khai</template>
+              <template v-else-if="editingMode === 'approve-shop'">Kiểm tra &amp; chỉnh sửa Shop trước khi duyệt công khai</template>
               <template v-else-if="editingMode === 'new-report'">Đăng trực tiếp hồ sơ cảnh báo mới</template>
               <template v-else-if="editingMode === 'edit-report'">Chỉnh sửa hồ sơ cảnh báo</template>
               <template v-else-if="editingMode === 'new-shop'">Thêm Shop đã xác minh mới</template>
@@ -423,6 +520,7 @@ const securityRulesJson = computed(() => {
           <TrustedShopForm
             v-else
             :initial-data="editingItem"
+            :mode="editingMode === 'approve-shop' ? 'admin-approve' : 'admin'"
             :submitting="actionBusy"
             @submit="handleSaveShopForm"
             @cancel="closeEditor"
@@ -440,9 +538,23 @@ const securityRulesJson = computed(() => {
               :aria-selected="activeTab === 'pending' ? 'true' : 'false'"
               @click="activeTab = 'pending'"
             >
-              <span>Đơn chờ duyệt</span>
+              <span>Đơn tố cáo chờ duyệt</span>
               <span class="mono admin-tabs__count" :class="{ 'is-alert': pendingReports.length > 0 }">
                 {{ pendingReports.length }}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              role="tab"
+              class="admin-tabs__btn"
+              :class="{ 'is-active': activeTab === 'pending-shops' }"
+              :aria-selected="activeTab === 'pending-shops' ? 'true' : 'false'"
+              @click="activeTab = 'pending-shops'"
+            >
+              <span>Đơn đăng ký Shop</span>
+              <span class="mono admin-tabs__count" :class="{ 'is-alert': pendingShops.length > 0 }">
+                {{ pendingShops.length }}
               </span>
             </button>
 
@@ -647,6 +759,152 @@ const securityRulesJson = computed(() => {
                       <template v-if="item.reporterIp"> · IP: <strong>{{ item.reporterIp }}</strong></template>
                       <template v-if="item.reporterLocation"> · {{ item.reporterLocation }}</template>
                       <template v-if="item.reporterDevice"> · {{ item.reporterDevice }}</template>
+                    </span>
+                  </div>
+                </div>
+              </article>
+            </div>
+          </div>
+
+          <!-- TAB 1B: PENDING SHOP REGISTRATIONS -->
+          <div v-else-if="activeTab === 'pending-shops'" class="admin-panel">
+            <div v-if="pendingShopsError" class="card admin-empty">
+              <h3>Chưa cấp quyền node <code>pending_shops</code> trên Firebase Rules.</h3>
+              <p class="muted">
+                Vui lòng mở tab <strong>Bảo mật Database</strong>, sao chép toàn bộ Rules mới và dán vào
+                <strong>Firebase Console → Realtime Database → Rules → Publish</strong> để bật tính năng nhận đơn đăng ký Shop.
+              </p>
+              <div style="margin-top: 12px">
+                <button type="button" class="btn btn--primary btn--sm" @click="activeTab = 'rules'">
+                  Mở tab Bảo mật Database
+                </button>
+              </div>
+            </div>
+
+            <div v-else-if="pendingShopsLoading" class="card admin-empty">
+              Đang tải danh sách đơn đăng ký Shop chờ duyệt...
+            </div>
+
+            <div v-else-if="pendingShops.length === 0" class="card admin-empty">
+              <h3>Không có đơn đăng ký Shop nào đang chờ duyệt.</h3>
+              <p class="muted">
+                Khi chủ shop điền form tại trang <code>/register-shop</code>, đơn mới sẽ xuất hiện tức thời tại đây và báo về Bot Telegram.
+              </p>
+            </div>
+
+            <div v-else class="pending-stack">
+              <article v-for="shop in pendingShops" :key="shop.id" class="card pending-card">
+                <div class="pending-card__top">
+                  <div class="pending-card__badges">
+                    <span class="stamp stamp--verified">Chờ duyệt Shop</span>
+                    <span v-if="shop.orderCode" class="stamp mono">Mã đơn: {{ shop.orderCode }}</span>
+                    <span class="mono label">Gửi ngày {{ formatDateVi(shop.createdAt) }}</span>
+                  </div>
+                  <div class="btn-row">
+                    <button
+                      type="button"
+                      class="btn btn--secondary btn--sm"
+                      :disabled="actionBusy"
+                      @click="startEditBeforeApproveShop(shop)"
+                    >
+                      Sửa &amp; Duyệt
+                    </button>
+                    <button
+                      type="button"
+                      class="btn btn--primary btn--sm"
+                      :disabled="actionBusy"
+                      @click="handleQuickApproveShop(shop)"
+                    >
+                      Duyệt đăng ngay
+                    </button>
+                    <button
+                      type="button"
+                      class="btn btn--danger btn--sm"
+                      :disabled="actionBusy"
+                      @click="handleRejectPendingShop(shop)"
+                    >
+                      Từ chối
+                    </button>
+                  </div>
+                </div>
+
+                <div class="pending-card__body">
+                  <h3>{{ shop.shopName }}</h3>
+                  <p class="pending-card__scam">
+                    <strong>Lĩnh vực:</strong> {{ shop.category || '—' }}
+                    <template v-if="shop.ownerName"> · <strong>Chủ sở hữu:</strong> {{ shop.ownerName }}</template>
+                    <template v-if="shop.address"> · <strong>Địa chỉ:</strong> {{ shop.address }}</template>
+                  </p>
+
+                  <p v-if="shop.description" class="pending-card__desc">{{ shop.description }}</p>
+
+                  <div v-if="shop.badges?.length" class="pending-card__badges">
+                    <span v-for="(badge, bIdx) in shop.badges" :key="badge + bIdx" class="stamp">
+                      {{ badge }}
+                    </span>
+                  </div>
+
+                  <div v-if="collectPendingShopMedia(shop).length" class="pending-card__photos">
+                    <button
+                      v-for="(img, idx) in collectPendingShopMedia(shop)"
+                      :key="img + idx"
+                      type="button"
+                      class="m-zoom pending-card__thumb"
+                      :aria-label="`Xem ảnh shop ${idx + 1}`"
+                      @click="openPreview(collectPendingShopMedia(shop), idx)"
+                    >
+                      <img :src="optimizeCloudinaryUrl(img, 320)" :alt="`Ảnh shop ${idx + 1}`" />
+                    </button>
+                  </div>
+
+                  <div class="pending-card__cols">
+                    <div class="pending-card__col">
+                      <span class="label">Tài khoản ngân hàng chính chủ</span>
+                      <div v-if="shop.bankAccounts?.length" class="rows">
+                        <div v-for="(b, bi) in shop.bankAccounts" :key="bi" class="rows__item">
+                          <span class="mono">
+                            {{ b.bankName || b.bankCode || 'NH' }} · <strong>{{ b.accountNumber }}</strong>
+                            ({{ b.accountHolder || 'Chưa rõ chủ TK' }})
+                          </span>
+                        </div>
+                      </div>
+                      <p v-else class="muted">Không cung cấp STK</p>
+                    </div>
+
+                    <div class="pending-card__col">
+                      <span class="label">Kênh mạng xã hội chính thức</span>
+                      <div v-if="shop.socials?.length" class="rows">
+                        <div v-for="(s, si) in shop.socials" :key="si" class="rows__item">
+                          <span style="display: inline-flex; align-items: center; gap: 8px">
+                            <PlatformIcon :platform="s.platform" :size="22" />
+                            <span>
+                              {{ platformLabel(s.platform) }}:
+                              <strong class="mono">{{ resolveSocialId(s) || '—' }}</strong>
+                            </span>
+                          </span>
+                          <a
+                            v-if="resolveSocialUrl(s)"
+                            :href="resolveSocialUrl(s)"
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            class="link"
+                          >
+                            Mở link
+                          </a>
+                        </div>
+                      </div>
+                      <p v-else class="muted">Không cung cấp MXH</p>
+                    </div>
+                  </div>
+
+                  <div class="pending-card__reporter">
+                    <span class="label">Liên hệ duyệt đơn (ẩn với công khai):</span>
+                    <span class="mono">
+                      {{ shop.submitterName || shop.ownerName || 'Chưa ghi tên' }} ·
+                      <strong>{{ shop.submitterContact || 'Chưa để lại liên hệ' }}</strong>
+                      <template v-if="shop.submitterIp"> · IP: <strong>{{ shop.submitterIp }}</strong></template>
+                      <template v-if="shop.submitterLocation"> · {{ shop.submitterLocation }}</template>
+                      <template v-if="shop.submitterDevice"> · {{ shop.submitterDevice }}</template>
                     </span>
                   </div>
                 </div>

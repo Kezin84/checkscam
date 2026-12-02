@@ -24,6 +24,14 @@ const props = defineProps({
     type: Object,
     default: null
   },
+  mode: {
+    type: String,
+    default: 'admin' // 'admin' | 'public' | 'admin-approve'
+  },
+  submitLabel: {
+    type: String,
+    default: ''
+  },
   submitting: {
     type: Boolean,
     default: false
@@ -32,6 +40,13 @@ const props = defineProps({
 
 const emit = defineEmits(['submit', 'cancel'])
 const { siteMeta, seoSettings } = useRepository()
+const isPublicMode = computed(() => props.mode === 'public')
+const resolvedSubmitLabel = computed(() => {
+  if (props.submitLabel) return props.submitLabel
+  if (props.mode === 'public') return 'Gửi đăng ký Shop chờ duyệt'
+  if (props.mode === 'admin-approve') return 'Duyệt & đăng công khai'
+  return 'Lưu hồ sơ Shop đã xác minh'
+})
 
 function emptySocial() {
   return {
@@ -108,6 +123,12 @@ function createInitialState(src) {
       Array.isArray(src?.bankAccounts) && src.bankAccounts.length
         ? src.bankAccounts.map((b) => ({ ...emptyBank(), ...b }))
         : [emptyBank()],
+    submitterName: src?.submitterName || '',
+    submitterContact: src?.submitterContact || '',
+    orderCode: src?.orderCode || '',
+    submitterIp: src?.submitterIp || '',
+    submitterLocation: src?.submitterLocation || '',
+    submitterDevice: src?.submitterDevice || '',
     createdAt: src?.createdAt || null
   }
 }
@@ -138,7 +159,8 @@ const errors = reactive({
   shopName: '',
   slug: '',
   category: '',
-  identifier: ''
+  identifier: '',
+  submitterContact: ''
 })
 
 const initialShopId = computed(() => props.initialData?.id || null)
@@ -306,7 +328,7 @@ function onModalKeydown(e) {
 
 onMounted(() => {
   window.addEventListener('keydown', onModalKeydown)
-  if (form.slug) {
+  if (!isPublicMode.value && form.slug) {
     scheduleSlugCheck(form.slug, true)
   }
 })
@@ -325,19 +347,23 @@ watch(
     Object.assign(form, createInitialState(next))
     slugManuallyEdited.value = Boolean(next?.slug)
     errors.slug = ''
-    scheduleSlugCheck(form.slug, true)
+    errors.submitterContact = ''
+    if (!isPublicMode.value) {
+      scheduleSlugCheck(form.slug, true)
+    }
   }
 )
 
 watch(
   () => form.shopName,
   (nextName) => {
-    if (slugManuallyEdited.value) return
+    if (isPublicMode.value || slugManuallyEdited.value) return
     form.slug = normalizeShopSlug(nextName)
   }
 )
 
 watch(normalizedSlug, (nextSlug) => {
+  if (isPublicMode.value) return
   scheduleSlugCheck(nextSlug, false)
 })
 
@@ -404,15 +430,15 @@ function applyCoverPreset(preset) {
 const previewShop = computed(() => {
   const shopName = form.shopName.trim() || 'Tên Shop (Xem trước)'
   return {
-    id: props.initialData?.id || '',
-    slug: normalizedSlug.value,
+    id: isPublicMode.value ? '' : props.initialData?.id || '',
+    slug: isPublicMode.value ? '' : normalizedSlug.value,
     shopName,
     ownerName: form.ownerName.trim(),
     address: form.address.trim(),
     category: form.category.trim(),
     description: form.description.trim(),
-    verified: Boolean(form.verified),
-    badges: form.badges,
+    verified: isPublicMode.value ? true : Boolean(form.verified),
+    badges: isPublicMode.value ? [] : form.badges,
     avatar: form.avatarList[0] || '',
     avatarPosition: `${form.avatarPosX}% ${form.avatarPosY}%`,
     coverImage: form.coverList[0] || '',
@@ -435,16 +461,20 @@ async function handleSubmit() {
   errors.slug = ''
   errors.category = ''
   errors.identifier = ''
+  errors.submitterContact = ''
 
   if (!form.shopName.trim()) {
-    errors.shopName = 'Nhập tên shop hoặc đơn vị được xác minh.'
+    errors.shopName = 'Nhập tên shop hoặc thương hiệu cần đăng ký.'
   }
 
-  const cleanSlug = normalizeShopSlug(form.slug || form.shopName)
-  form.slug = cleanSlug
-  if (!cleanSlug || !isValidShopSlug(cleanSlug)) {
-    errors.slug =
-      'Nhập đường dẫn slug tối thiểu 2 ký tự (chỉ gồm chữ thường không dấu, số và dấu gạch ngang -).'
+  let cleanSlug = ''
+  if (!isPublicMode.value) {
+    cleanSlug = normalizeShopSlug(form.slug || form.shopName)
+    form.slug = cleanSlug
+    if (!cleanSlug || !isValidShopSlug(cleanSlug)) {
+      errors.slug =
+        'Nhập đường dẫn slug tối thiểu 2 ký tự (chỉ gồm chữ thường không dấu, số và dấu gạch ngang -).'
+    }
   }
 
   if (!form.category.trim()) {
@@ -457,23 +487,38 @@ async function handleSubmit() {
     errors.identifier = 'Cần khai báo ít nhất 1 Số tài khoản chính chủ hoặc 1 kênh MXH chính thức.'
   }
 
-  if (errors.shopName || errors.slug || errors.category || errors.identifier) return
-
-  slugCheckingBeforeSubmit.value = true
-  let checkRes = null
-  try {
-    checkRes = await runSlugCheck(cleanSlug)
-  } finally {
-    slugCheckingBeforeSubmit.value = false
+  if (isPublicMode.value && !form.submitterContact.trim()) {
+    errors.submitterContact =
+      'Nhập @username Telegram hoặc số Zalo liên hệ để quản trị viên xác minh và duyệt đơn.'
   }
 
-  if (!checkRes?.valid || !checkRes?.available) {
-    errors.slug =
-      checkRes?.message ||
-      `Slug "${cleanSlug}" đã được dùng cho shop khác. Vui lòng đổi sang slug khác để tránh trùng URL.`
-    slugInputRef.value?.focus?.()
-    slugInputRef.value?.scrollIntoView?.({ behavior: 'smooth', block: 'center' })
+  if (
+    errors.shopName ||
+    errors.slug ||
+    errors.category ||
+    errors.identifier ||
+    errors.submitterContact
+  ) {
     return
+  }
+
+  if (!isPublicMode.value) {
+    slugCheckingBeforeSubmit.value = true
+    let checkRes = null
+    try {
+      checkRes = await runSlugCheck(cleanSlug)
+    } finally {
+      slugCheckingBeforeSubmit.value = false
+    }
+
+    if (!checkRes?.valid || !checkRes?.available) {
+      errors.slug =
+        checkRes?.message ||
+        `Slug "${cleanSlug}" đã được dùng cho shop khác. Vui lòng đổi sang slug khác để tránh trùng URL.`
+      slugInputRef.value?.focus?.()
+      slugInputRef.value?.scrollIntoView?.({ behavior: 'smooth', block: 'center' })
+      return
+    }
   }
 
   emit('submit', {
@@ -483,8 +528,8 @@ async function handleSubmit() {
     address: form.address.trim(),
     category: form.category.trim(),
     description: form.description.trim(),
-    verified: Boolean(form.verified),
-    badges: form.badges,
+    verified: isPublicMode.value ? true : Boolean(form.verified),
+    badges: isPublicMode.value ? [] : form.badges,
     avatar: form.avatarList[0] || '',
     avatarPosition: `${form.avatarPosX}% ${form.avatarPosY}%`,
     coverImage: form.coverList[0] || '',
@@ -495,6 +540,12 @@ async function handleSubmit() {
       accountName: s.accountName.trim() || form.shopName.trim()
     })),
     bankAccounts: form.bankAccounts,
+    submitterName: form.submitterName.trim() || form.ownerName.trim(),
+    submitterContact: form.submitterContact.trim(),
+    orderCode: form.orderCode,
+    submitterIp: form.submitterIp,
+    submitterLocation: form.submitterLocation,
+    submitterDevice: form.submitterDevice,
     createdAt: form.createdAt
   })
 }
@@ -504,7 +555,7 @@ async function handleSubmit() {
   <div class="shop-editor-layout">
   <form class="shop-form" novalidate @submit.prevent="handleSubmit">
     <div class="shop-form__box">
-      <h3>Thông tin định danh Shop đã xác minh</h3>
+      <h3>{{ isPublicMode ? 'Thông tin đăng ký Shop uy tín' : 'Thông tin định danh Shop đã xác minh' }}</h3>
 
       <div class="shop-form__grid-2">
         <div class="field">
@@ -532,7 +583,7 @@ async function handleSubmit() {
         </div>
       </div>
 
-      <div class="field">
+      <div v-if="!isPublicMode" class="field">
         <div class="slug-label-row">
           <label for="sf-slug" class="field__label">Đường dẫn URL (Slug) *</label>
           <button
@@ -683,7 +734,7 @@ async function handleSubmit() {
         </div>
       </div>
 
-      <div class="field">
+      <div v-if="!isPublicMode" class="field">
         <label class="verify-toggle">
           <input v-model="form.verified" type="checkbox" class="verify-toggle__check" />
           <svg viewBox="0 0 20 20" width="18" height="18" fill="none" aria-hidden="true">
@@ -703,7 +754,7 @@ async function handleSubmit() {
         </label>
       </div>
 
-      <div class="field">
+      <div v-if="!isPublicMode" class="field">
         <span class="field__label">Badge nổi bật dưới tên quán (tối đa 8 badge)</span>
 
         <div class="badge-presets">
@@ -966,12 +1017,51 @@ async function handleSubmit() {
       </div>
     </div>
 
+    <div v-if="isPublicMode" class="shop-form__box">
+      <h3>Thông tin liên hệ duyệt đơn (Ẩn công khai)</h3>
+      <p class="muted" style="font-size: var(--t-small)">
+        Thông tin này chỉ hiển thị cho quản trị viên để liên hệ xác minh chính chủ và không công khai lên danh thiếp Shop.
+      </p>
+      <div class="shop-form__grid-2">
+        <div class="field">
+          <label for="sf-sub-name" class="field__label">Tên người liên hệ / Chủ shop</label>
+          <input
+            id="sf-sub-name"
+            v-model="form.submitterName"
+            type="text"
+            class="field__input"
+            placeholder="Ví dụ: Nguyễn Văn A"
+          />
+        </div>
+        <div class="field">
+          <label for="sf-sub-contact" class="field__label">Telegram @username hoặc Zalo liên hệ *</label>
+          <input
+            id="sf-sub-contact"
+            v-model="form.submitterContact"
+            type="text"
+            class="field__input mono"
+            placeholder="Ví dụ: @ten_telegram hoặc 0912345678"
+            :aria-invalid="errors.submitterContact ? 'true' : undefined"
+            @input="errors.submitterContact = ''"
+          />
+          <p v-if="errors.submitterContact" class="field__error">{{ errors.submitterContact }}</p>
+        </div>
+      </div>
+    </div>
+
     <div class="shop-form__actions">
-      <button type="button" class="btn btn--secondary" @click="emit('cancel')">Hủy</button>
+      <button type="button" class="btn btn--secondary" @click="emit('cancel')">
+        {{ isPublicMode ? 'Quay lại' : 'Hủy' }}
+      </button>
       <button
         type="submit"
         class="btn btn--primary"
-        :disabled="submitting || isUploading || slugCheckingBeforeSubmit || slugCheckState.status === 'taken'"
+        :disabled="
+          submitting ||
+          isUploading ||
+          slugCheckingBeforeSubmit ||
+          (!isPublicMode && slugCheckState.status === 'taken')
+        "
       >
         {{
           isUploading
@@ -979,8 +1069,8 @@ async function handleSubmit() {
             : slugCheckingBeforeSubmit
               ? 'Đang kiểm tra URL...'
               : submitting
-                ? 'Đang lưu...'
-                : 'Lưu hồ sơ Shop đã xác minh'
+                ? 'Đang gửi...'
+                : resolvedSubmitLabel
         }}
       </button>
     </div>

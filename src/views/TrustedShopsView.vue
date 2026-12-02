@@ -22,7 +22,7 @@ const ShopDetailModal = defineAsyncComponent(() => import('@/components/ShopDeta
 const route = useRoute()
 const router = useRouter()
 const { siteMeta } = useRepository()
-const { contactTelegram, applyClientSeo } = useSiteSeo()
+const { applyClientSeo } = useSiteSeo()
 const activeCategory = ref('all')
 
 const routeSlug = computed(() =>
@@ -308,21 +308,27 @@ const feedShops = computed(() => {
             Danh sách các Shop Việt hoạt động tại Philippines (đổi tiền Peso - VND, đồ ăn &amp; tạp hóa Việt, đặt vé, thuê Condo, trung gian giao dịch...) đã được xác minh kênh liên hệ chính thức và tài khoản nhận tiền chính chủ.
           </p>
         </div>
-        <a
-          :href="contactTelegram.url"
-          target="_blank"
-          rel="noopener noreferrer"
-          class="btn btn--secondary"
-        >
-          <svg viewBox="0 0 24 24" width="17" height="17" fill="none" aria-hidden="true">
-            <circle cx="12" cy="12" r="11.5" fill="#FFFFFF" />
+        <RouterLink to="/register-shop" class="btn btn--secondary">
+          <svg viewBox="0 0 20 20" width="17" height="17" fill="none" aria-hidden="true">
             <path
-              fill="#24A1DE"
-              d="M11.944 0A12 12 0 0 0 0 12a12 12 0 0 0 12 12 12 12 0 0 0 12-12A12 12 0 0 0 12 0a12 12 0 0 0-.056 0zm4.962 7.224c.1-.002.321.023.465.14a.506.506 0 0 1 .171.325c.016.093.036.306.02.472-.18 1.898-.962 6.502-1.36 8.627-.168.9-.499 1.201-.82 1.23-.696.065-1.225-.46-1.9-.902-1.056-.693-1.653-1.124-2.678-1.8-1.185-.78-.417-1.21.258-1.91.177-.184 3.247-2.977 3.307-3.23.007-.032.014-.15-.056-.212s-.174-.041-.249-.024c-.106.024-1.793 1.14-5.061 3.345-.48.33-.913.49-1.302.48-.428-.008-1.252-.241-1.865-.44-.752-.245-1.349-.374-1.297-.789.027-.216.325-.437.893-.663 3.498-1.524 5.83-2.529 6.998-3.014 3.332-1.386 4.025-1.627 4.476-1.635z"
+              d="M10 2.2L16.2 4.6V9.7C16.2 13.7 13.5 16.5 10 17.8C6.5 16.5 3.8 13.7 3.8 9.7V4.6L10 2.2Z"
+              stroke="currentColor"
+              stroke-width="1.65"
+              stroke-linejoin="round"
+            />
+            <path
+              d="M7.2 10.1L9.2 12.1L13.1 8"
+              stroke="currentColor"
+              stroke-width="1.7"
+              stroke-linecap="round"
+              stroke-linejoin="round"
             />
           </svg>
-          <span>Liên hệ đưa shop lên web: <strong class="mono">{{ contactTelegram.displayHandle }}</strong></span>
-        </a>
+          <span>Liên hệ đưa shop lên web</span>
+          <svg class="m-arrow" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+            <path d="M3 8H13M9 4L13 8L9 12" stroke="currentColor" stroke-width="1.6" stroke-linecap="square" />
+          </svg>
+        </RouterLink>
       </div>
 
       <div class="filter-bar">
