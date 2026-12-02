@@ -268,20 +268,6 @@ const securityRulesJson = computed(() => {
         ".read": true
       }
     },
-    "shop_slugs": {
-      ".read": "${isAdm}",
-      ".write": "${isAdm}",
-      "$slug": {
-        ".read": true
-      }
-    },
-    "shop_slug_redirects": {
-      ".read": "${isAdm}",
-      ".write": "${isAdm}",
-      "$oldSlug": {
-        ".read": true
-      }
-    },
     "scam_reports": {
       ".read": "(${isAdm}) || (query.orderByKey && query.limitToLast <= 12 && query.startAt == null && query.endAt == null)",
       ".write": "${isAdm}",
@@ -932,6 +918,9 @@ const securityRulesJson = computed(() => {
 }
 
 .admin-toast {
+  position: sticky;
+  top: calc(var(--nav) + 12px);
+  z-index: 35;
   padding: 12px 16px;
   border-radius: var(--r-md);
   background: var(--p-verified-bg);
@@ -939,6 +928,7 @@ const securityRulesJson = computed(() => {
   color: var(--p-verified);
   font-size: var(--t-small);
   font-weight: 500;
+  box-shadow: 0 8px 24px rgba(24, 37, 43, 0.12);
 }
 
 .admin-toast--error {

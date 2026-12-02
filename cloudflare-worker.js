@@ -162,7 +162,7 @@ async function resolveShopForEdge(env, rawParam) {
   const normalized = normalizeShopSlug(param)
 
   if (normalized && isSafeRtdbKey(normalized)) {
-    const activeShopId = await getCachedRtdbValue(env, `shop_slugs/${normalized}`)
+    const activeShopId = await getCachedRtdbValue(env, `site_meta/shopSlugs/${normalized}`)
     if (typeof activeShopId === 'string' && activeShopId.trim()) {
       const shop = await getCachedRecord(env, 'trusted_shops', activeShopId.trim())
       if (shop) {
@@ -174,7 +174,7 @@ async function resolveShopForEdge(env, rawParam) {
       }
     }
 
-    const redirShopId = await getCachedRtdbValue(env, `shop_slug_redirects/${normalized}`)
+    const redirShopId = await getCachedRtdbValue(env, `site_meta/shopSlugRedirects/${normalized}`)
     if (typeof redirShopId === 'string' && redirShopId.trim()) {
       const shop = await getCachedRecord(env, 'trusted_shops', redirShopId.trim())
       if (shop) {
@@ -228,7 +228,7 @@ async function getCachedSitemapEntries(env) {
       for (const [id, item] of Object.entries(recentShops)) {
         if (item && typeof item === 'object') {
           shops[id] = {
-            slug: normalizeShopSlug(item.slug || '') || id,
+            slug: normalizeShopSlug(item.slug || ''),
             updatedAt: Number(item.updatedAt || item.createdAt || Date.now())
           }
         }

@@ -197,7 +197,7 @@ export async function fetchShopBySlugOrId(rawParam) {
 
   if (normalized && isSafeRtdbKey(normalized)) {
     try {
-      const slugSnap = await get(dbRef(db, `shop_slugs/${normalized}`))
+      const slugSnap = await get(dbRef(db, `site_meta/shopSlugs/${normalized}`))
       const activeShopId = slugSnap.exists() ? String(slugSnap.val() || '').trim() : ''
       if (activeShopId) {
         const shop = await fetchRecordById('trusted_shops', activeShopId)
@@ -213,7 +213,7 @@ export async function fetchShopBySlugOrId(rawParam) {
     }
 
     try {
-      const redirSnap = await get(dbRef(db, `shop_slug_redirects/${normalized}`))
+      const redirSnap = await get(dbRef(db, `site_meta/shopSlugRedirects/${normalized}`))
       const redirShopId = redirSnap.exists() ? String(redirSnap.val() || '').trim() : ''
       if (redirShopId) {
         const shop = await fetchRecordById('trusted_shops', redirShopId)
@@ -255,8 +255,8 @@ export async function checkShopSlugAvailability(rawSlug, excludeShopId = null) {
   }
 
   const [activeSnap, redirectSnap] = await Promise.all([
-    get(dbRef(db, `shop_slugs/${slug}`)).catch(() => null),
-    get(dbRef(db, `shop_slug_redirects/${slug}`)).catch(() => null)
+    get(dbRef(db, `site_meta/shopSlugs/${slug}`)).catch(() => null),
+    get(dbRef(db, `site_meta/shopSlugRedirects/${slug}`)).catch(() => null)
   ])
 
   const activeOwnerId = activeSnap?.exists?.() ? String(activeSnap.val() || '').trim() : ''
@@ -946,7 +946,7 @@ export async function syncSitemapEntriesFromDatabase() {
       if (item && typeof item === 'object') {
         const slug = normalizeShopSlug(item.slug || '')
         shops[id] = {
-          slug: slug || id,
+          slug,
           updatedAt: Number(item.updatedAt || item.createdAt || Date.now())
         }
       }
@@ -1131,13 +1131,13 @@ export async function saveTrustedShop(raw, shopId = null) {
       slug: desiredSlug,
       updatedAt: payload.updatedAt
     },
-    [`shop_slugs/${desiredSlug}`]: targetId,
-    [`shop_slug_redirects/${desiredSlug}`]: null
+    [`site_meta/shopSlugs/${desiredSlug}`]: targetId,
+    [`site_meta/shopSlugRedirects/${desiredSlug}`]: null
   }
 
   if (oldSlug && oldSlug !== desiredSlug) {
-    updates[`shop_slugs/${oldSlug}`] = null
-    updates[`shop_slug_redirects/${oldSlug}`] = targetId
+    updates[`site_meta/shopSlugs/${oldSlug}`] = null
+    updates[`site_meta/shopSlugRedirects/${oldSlug}`] = targetId
   }
 
   // If reclaiming an old redirect from another shop, clean its previousSlugs array as well
@@ -1193,17 +1193,17 @@ export async function deleteTrustedShop(shopId) {
   }
 
   if (oldSlug && isSafeRtdbKey(oldSlug)) {
-    const curSlugSnap = await get(dbRef(db, `shop_slugs/${oldSlug}`)).catch(() => null)
+    const curSlugSnap = await get(dbRef(db, `site_meta/shopSlugs/${oldSlug}`)).catch(() => null)
     if (curSlugSnap?.exists?.() && String(curSlugSnap.val() || '') === shopId) {
-      updates[`shop_slugs/${oldSlug}`] = null
+      updates[`site_meta/shopSlugs/${oldSlug}`] = null
     }
   }
 
   for (const prev of prevSlugs) {
     if (!isSafeRtdbKey(prev)) continue
-    const redirSnap = await get(dbRef(db, `shop_slug_redirects/${prev}`)).catch(() => null)
+    const redirSnap = await get(dbRef(db, `site_meta/shopSlugRedirects/${prev}`)).catch(() => null)
     if (redirSnap?.exists?.() && String(redirSnap.val() || '') === shopId) {
-      updates[`shop_slug_redirects/${prev}`] = null
+      updates[`site_meta/shopSlugRedirects/${prev}`] = null
     }
   }
 
@@ -1229,8 +1229,8 @@ export async function deleteTrustedShop(shopId) {
 export async function backfillMissingShopSlugs() {
   const [shopsSnap, slugsSnap, redirectsSnap] = await Promise.all([
     get(dbRef(db, 'trusted_shops')),
-    get(dbRef(db, 'shop_slugs')).catch(() => null),
-    get(dbRef(db, 'shop_slug_redirects')).catch(() => null)
+    get(dbRef(db, 'site_meta/shopSlugs')).catch(() => null),
+    get(dbRef(db, 'site_meta/shopSlugRedirects')).catch(() => null)
   ])
 
   const rawShops = shopsSnap.val() || {}
@@ -1298,8 +1298,8 @@ export async function backfillMissingShopSlugs() {
     updates[`trusted_shops/${id}/exactTokens`] = nextSearch.exactTokens
     updates[`trusted_shops/${id}/searchText`] = nextSearch.searchText
     updates[`trusted_shops/${id}/indexKeys`] = nextIndexKeys
-    updates[`shop_slugs/${chosen}`] = id
-    updates[`shop_slug_redirects/${chosen}`] = null
+    updates[`site_meta/shopSlugs/${chosen}`] = id
+    updates[`site_meta/shopSlugRedirects/${chosen}`] = null
     updates[`site_meta/sitemapEntries/shops/${id}`] = {
       slug: chosen,
       updatedAt: Number(shop.updatedAt || shop.createdAt || Date.now())

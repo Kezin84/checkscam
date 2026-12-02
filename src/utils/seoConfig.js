@@ -815,7 +815,8 @@ export function buildSitemapXml(rawSettings, entries = {}) {
       .filter(([id]) => Boolean(id))
       .map(([id, rawVal]) => {
         if (rawVal && typeof rawVal === 'object') {
-          const slug = normalizeShopSlug(rawVal.slug || '')
+          const rawSlug = String(rawVal.slug || '').trim()
+          const slug = rawSlug && rawSlug !== id ? normalizeShopSlug(rawSlug) : ''
           return {
             segment: slug || id,
             ts: Number(rawVal.updatedAt || rawVal.ts || 0)
